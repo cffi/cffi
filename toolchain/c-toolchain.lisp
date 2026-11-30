@@ -94,39 +94,63 @@
       ("CLFLAGS" *cc-exe-flags* t)
       ("LIBS" *linkkit-start* t)
       ("X_LIBS" *linkkit-end* t)))
+  (defun elf-fixed-address-executable-p (file)
+    "True if FILE is an ELF executable linked at a fixed address, i.e. not a PIE."
+    (with-open-file (s file :element-type '(unsigned-byte 8) :if-does-not-exist nil)
+      (when s
+        (let ((header (make-array 18 :element-type '(unsigned-byte 8))))
+          (and (= (read-sequence header s) 18)
+               (equalp (subseq header 0 4) #(#x7f #x45 #x4c #x46)) ; \177ELF
+               ;; e_type is ET_EXEC (2), in the byte order EI_DATA names.
+               (= 2 (if (= (aref header 5) 2)
+                        (+ (* 256 (aref header 16)) (aref header 17))
+                        (+ (aref header 16) (* 256 (aref header 17))))))))))
   (defun clisp-toolchain-parameters (&optional linkset)
-    (nest
-     (let* ((linkset (ensure-pathname
-                      (or linkset "base")
-                      :defaults (lisp-implementation-directory)
-                      :ensure-absolute t
-                      :ensure-directory t
-                      :want-existing t))
-            (makevars (subpathname linkset "makevars"))))
-     (with-input-file (params makevars :if-does-not-exist nil))
-     (when params)
-     (loop for l = (read-line params nil nil) while l
-           finally (appendf *linkkit-start* (normalize-flags linkset "modules.o")) do)
-     (if-let (p (position #\= l)))
-     (let ((var (subseq l 0 p))
-           ;; strip the start and end quote characters
-           (val (subseq l (+ p 2) (- (length l) 1)))))
-     (if-let (param (cdr (assoc var *clisp-toolchain-parameters* :test 'equal))))
-     (destructuring-bind (sym &optional normalizep) param
-       (setf (symbol-value sym)
-             (if normalizep (normalize-flags linkset val) val))))
-    ;; makevars gives CC as a command, not necessarily a program name:
-    ;; CLISP 24.9.7 has CC='cc -std=gnu99'.  *cc* is passed as argv[0],
-    ;; so everything past the program name belongs in *cc-flags*.
-    (when *cc*
-      (let ((cc (parse-command-flags *cc*)))
-        (setf *cc* (first cc)
-              *cc-flags* (append (rest cc) *cc-flags*))))
-    (setf *ld* *cc*
-          *ld-exe-flags* `(,@*cc-flags* #-(or sunos darwin) "-Wl,--export-dynamic")
-          *ld-dll-flags* (list* #+darwin "-dynamiclib" ;; -bundle ?
-                                #-darwin "-shared"
-                                *cc-flags*))))
+    (let ((linkset (ensure-pathname
+                    (or linkset "base")
+                    :defaults (lisp-implementation-directory)
+                    :ensure-absolute t
+                    :ensure-directory t
+                    :want-existing t)))
+      (nest
+       (let ((makevars (subpathname linkset "makevars"))))
+       (with-input-file (params makevars :if-does-not-exist nil))
+       (when params)
+       (loop for l = (read-line params nil nil) while l
+             finally (appendf *linkkit-start* (normalize-flags linkset "modules.o")) do)
+       (if-let (p (position #\= l)))
+       (let ((var (subseq l 0 p))
+             ;; strip the start and end quote characters
+             (val (subseq l (+ p 2) (- (length l) 1)))))
+       (if-let (param (cdr (assoc var *clisp-toolchain-parameters* :test 'equal))))
+       (destructuring-bind (sym &optional normalizep) param
+         (setf (symbol-value sym)
+               (if normalizep (normalize-flags linkset val) val))))
+      ;; makevars gives CC as a command, not necessarily a program name:
+      ;; CLISP 24.9.7 has CC='cc -std=gnu99'.  *cc* is passed as argv[0],
+      ;; so everything past the program name belongs in *cc-flags*.
+      (when *cc*
+        (let ((cc (parse-command-flags *cc*)))
+          (setf *cc* (first cc)
+                *cc-flags* (append (rest cc) *cc-flags*))))
+      (setf *ld* *cc*
+            *ld-exe-flags*
+            `(,@*cc-flags*
+              ;; Link executables the way CLISP linked lisp.run.  makevars
+              ;; describes the toolchain CLISP was built with, which need
+              ;; not be ours.  Roswell's prebuilt CLISP 26.11.29 was built
+              ;; with GCC 4.8, which didn't default to PIE, and its lisp.a
+              ;; was compiled without -fPIC, even though the CFLAGS in its
+              ;; makevars include it.  Nothing there says -no-pie, since
+              ;; that toolchain didn't need it, but a compiler that
+              ;; defaults to PIE does, or it can't link lisp.a at all.
+              ,@(when (elf-fixed-address-executable-p
+                       (subpathname linkset "lisp.run"))
+                  '("-no-pie"))
+              #-(or sunos darwin) "-Wl,--export-dynamic")
+            *ld-dll-flags* (list* #+darwin "-dynamiclib" ;; -bundle ?
+                                  #-darwin "-shared"
+                                  *cc-flags*)))))
 
 ;; TODO: for CMUCL, see whatever uses its linker.sh,
 ;; and teach it to accept additional objects / libraries
