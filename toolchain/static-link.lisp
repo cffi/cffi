@@ -74,7 +74,29 @@
                         (initialize-output-translations ',asdf::*output-translations-parameter*)
                         (upgrade-asdf)
                         ,@(when quicklisp-home
-                            `((load ,(subpathname quicklisp-home "setup.lisp"))))
+                            ;; Quicklisp's setup loads every file in
+                            ;; local-init/, and those can depend on how the
+                            ;; parent Lisp was started -- Roswell's is
+                            ;; (roswell:include "patch-quicklisp"), and the
+                            ;; ROSWELL package only exists because ros
+                            ;; preloads it.  So when one fails here, take
+                            ;; the restart Quicklisp offers to skip it, and
+                            ;; say so.  The variable names are CL symbols,
+                            ;; since this form is read by a child that has
+                            ;; no CFFI-TOOLCHAIN package, and the restart
+                            ;; is found at run time, as QUICKLISP-CLIENT
+                            ;; doesn't exist yet when the form is read.
+                            `((handler-bind
+                                  ((error
+                                     (lambda (condition)
+                                       (let* ((package (find-package "QUICKLISP-CLIENT"))
+                                              (symbol (and package (find-symbol "SKIP" package)))
+                                              (restart (and symbol (find-restart symbol condition))))
+                                         (when restart
+                                           (format *error-output* "~&;; ~A, which failed:~%~A~%"
+                                                   restart condition)
+                                           (invoke-restart restart))))))
+                                (load ,(subpathname quicklisp-home "setup.lisp")))))
                         (load-system "cffi-grovel")
                         ;; We force the (final step of the) operation to take place
                         (defmethod operation-done-p
