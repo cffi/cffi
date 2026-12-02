@@ -215,3 +215,71 @@ jobs:
               -e '(ql:quickload (list "trivial-features" "babel" "rt"))' \
               -e '(ql:quickload "cffi-tests")' \
               -e '(uiop:quit (if (cffi-tests:run-all-cffi-tests) 1 0))'
+
+  manual:
+    name: Manual
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      # gendocs.sh runs makeinfo, texi2dvi, dvips and install-info, and
+      # colorizes the Lisp examples in the HTML with SBCL.
+      - name: Install Texinfo, TeX and SBCL
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            texinfo install-info texlive-base texlive-plain-generic \
+            texlive-fonts-recommended sbcl
+
+      # gendocs.sh carries on past failing commands, so check that what
+      # gets published was actually produced.
+      - name: Build the manual and the CFFI-SYS spec
+        working-directory: doc
+        run: |
+          make manual spec
+          for f in manual/cffi-manual.html manual/cffi-manual.pdf manual/html_node/index.html \
+                   spec/cffi-sys-spec.html spec/cffi-sys-spec.pdf spec/html_node/index.html; do
+            test -s "$f" || { echo "::error::$f was not generated"; exit 1; }
+          done
+
+      - name: Assemble the site
+        run: |
+          mkdir _site
+          cp -r doc/manual doc/spec _site/
+          cat > _site/index.html <<'HTML'
+          <!DOCTYPE html>
+          <html lang="en">
+          <head>
+          <meta charset="utf-8">
+          <title>CFFI Documentation</title>
+          </head>
+          <body>
+          <h1>CFFI Documentation</h1>
+          <ul>
+            <li><a href="manual/">CFFI User Manual</a></li>
+            <li><a href="spec/">CFFI-SYS Interface Specification</a></li>
+          </ul>
+          <p><a href="https://github.com/cffi/cffi">CFFI on GitHub</a></p>
+          </body>
+          </html>
+          HTML
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+
+  pages:
+    name: Publish the manual
+    needs: manual
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
