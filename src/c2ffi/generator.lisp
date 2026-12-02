@@ -74,19 +74,26 @@
 
 (defun output/export (names package)
   (let ((names (uiop:ensure-list names)))
-    ;; Make sure we have something PRINT-READABLY as a package name,
-    ;; i.e. not a SIMPLE-BASE-STRING on SBCL.
-    (output/code `(export ',names ',(make-symbol (package-name package))))))
+    ;; Not (EXPORT '() ...): CCL and ABCL take the NIL for a symbol,
+    ;; and fail to export it from a package that doesn't use CL.
+    (when names
+      ;; Make sure we have something PRINT-READABLY as a package name,
+      ;; i.e. not a SIMPLE-BASE-STRING on SBCL.
+      (output/code `(export ',names ',(make-symbol (package-name package)))))))
 
 (defun output/code (form)
   (check-type form cons)
   (format *c2ffi-output-stream* "~&")
-  (write form
-         :stream *c2ffi-output-stream*
-         :circle t
-         :pretty t
-         :escape t
-         :readably t)
+  ;; The generated file will be read with single-float as the default
+  ;; format (and not the double-float that the json is decoded with), so
+  ;; doubles must be printed with their exponent marker.
+  (let ((*read-default-float-format* 'single-float))
+    (write form
+           :stream *c2ffi-output-stream*
+           :circle t
+           :pretty t
+           :escape t
+           :readably t))
   (format *c2ffi-output-stream* "~%~%")
   (unless (member (first form) '(cffi:defcfun alexandria:define-constant) :test 'eq)
     (eval form)))
@@ -771,7 +778,7 @@ target package."
                           '(&rest))))))))))
 
 (define-processor extern (name type)
-  (expected-json-keys -json-entry- :tag :name :type)
+  (expected-json-keys -json-entry- :tag :name :type :ns)
   `(cffi:defcvar (,name ,(json-name-to-cffi-name name :variable))
        ,(json-type-to-cffi-type type `(:variable ,name))))
 

@@ -41,6 +41,9 @@
    (sys-include-paths :initarg :sys-include-paths
                       :initform nil
                       :accessor c2ffi-file/sys-include-paths)
+   ;; Unbound means *TARGET-ARCHS*.
+   (target-archs :initarg :target-archs
+                 :accessor c2ffi-file/target-archs)
    (exclude-archs :initarg :exclude-archs
                   :initform nil
                   :accessor c2ffi-file/exclude-archs)
@@ -109,7 +112,9 @@ updated (by e.g. deleting them from the filesystem) ."))
     (assert (length=n-p files 1))
     (first files)))
 
-(defclass generate-spec-op (selfward-operation)
+;; Downward, so that GENERATE-SPEC on a system or a module reaches the
+;; C2FFI-FILE components in it.
+(defclass generate-spec-op (downward-operation selfward-operation)
   ((selfward-operation :initform 'prepare-op)))
 
 (defun generate-spec (system &key force)
@@ -125,6 +130,14 @@ updated (by e.g. deleting them from the filesystem) ."))
      (list spec-file)
      ;; Tell ASDF not to apply output translation.
      t)))
+
+(defmethod component-depends-on ((op generate-spec-op) (c asdf:component))
+  ;; Only the c2ffi files themselves, and the modules on the way to
+  ;; them, need anything: without this the PREPARE-OP of every other
+  ;; component would load most of the system.
+  (if (typep c '(or c2ffi-file asdf:parent-component))
+      (call-next-method)
+      '()))
 
 (defmethod perform ((op generate-spec-op) (c asdf:component))
   (values))
@@ -142,14 +155,38 @@ updated (by e.g. deleting them from the filesystem) ."))
     ;; customized by users.
     (ensure-spec-file-is-up-to-date
      input-file
+     :target-archs (if (slot-boundp c 'target-archs)
+                       (c2ffi-file/target-archs c)
+                       *target-archs*)
      :exclude-archs (c2ffi-file/exclude-archs c)
      :sys-include-paths (c2ffi-file/sys-include-paths c))))
 
 (defclass generate-lisp-op (selfward-operation)
   ((selfward-operation :initform '()))) ; we will specify it in our own COMPONENT-DEPENDS-ON
 
+(defun generated-lisp-file-up-to-date-p (c)
+  (let* ((spec-file (output-file 'generate-spec-op c))
+         (lisp-file (make-pathname :type "lisp" :defaults spec-file)))
+    (and (probe-file spec-file)
+         (probe-file lisp-file)
+         (>= (file-write-date lisp-file)
+             (file-write-date spec-file)))))
+
+(defun generator-needed-p (op c)
+  (or (not (generated-lisp-file-up-to-date-p c))
+      ;; :FORCE has GENERATE-LISP-OP performed even when its output is
+      ;; up to date.  ASDFs older than 3.3 don't tell, so they always
+      ;; get the generator.
+      #+asdf3.3 (asdf/forcing:action-forced-p
+                 (asdf/session:forcing asdf/session:*asdf-session*) op c)
+      #-asdf3.3 t))
+
 (defmethod component-depends-on ((op generate-lisp-op) (c c2ffi-file))
-  `((load-op ,(find-system "cffi/c2ffi-generator"))
+  `(;; Only load the generator, and its dependencies, when it has
+    ;; something to do, so that projects that check in the generated
+    ;; files don't need it.
+    ,@(when (generator-needed-p op c)
+        `((load-op ,(find-system "cffi/c2ffi-generator"))))
     ;; Regenerating the spec file is a lot of headache, so we ignore
     ;; the file modification times, and only communicate the
     ;; dependency to ASDF if the spec file is missing.
