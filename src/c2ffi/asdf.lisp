@@ -109,7 +109,9 @@ updated (by e.g. deleting them from the filesystem) ."))
     (assert (length=n-p files 1))
     (first files)))
 
-(defclass generate-spec-op (selfward-operation)
+;; Downward, so that GENERATE-SPEC on a system or a module reaches the
+;; C2FFI-FILE components in it.
+(defclass generate-spec-op (downward-operation selfward-operation)
   ((selfward-operation :initform 'prepare-op)))
 
 (defun generate-spec (system &key force)
@@ -125,6 +127,14 @@ updated (by e.g. deleting them from the filesystem) ."))
      (list spec-file)
      ;; Tell ASDF not to apply output translation.
      t)))
+
+(defmethod component-depends-on ((op generate-spec-op) (c asdf:component))
+  ;; Only the c2ffi files themselves, and the modules on the way to
+  ;; them, need anything: without this the PREPARE-OP of every other
+  ;; component would load most of the system.
+  (if (typep c '(or c2ffi-file asdf:parent-component))
+      (call-next-method)
+      '()))
 
 (defmethod perform ((op generate-spec-op) (c asdf:component))
   (values))
@@ -148,8 +158,20 @@ updated (by e.g. deleting them from the filesystem) ."))
 (defclass generate-lisp-op (selfward-operation)
   ((selfward-operation :initform '()))) ; we will specify it in our own COMPONENT-DEPENDS-ON
 
+(defun generated-lisp-file-up-to-date-p (c)
+  (let* ((spec-file (output-file 'generate-spec-op c))
+         (lisp-file (make-pathname :type "lisp" :defaults spec-file)))
+    (and (probe-file spec-file)
+         (probe-file lisp-file)
+         (>= (file-write-date lisp-file)
+             (file-write-date spec-file)))))
+
 (defmethod component-depends-on ((op generate-lisp-op) (c c2ffi-file))
-  `((load-op ,(find-system "cffi/c2ffi-generator"))
+  `(;; Only load the generator, and its dependencies, when it has
+    ;; something to do, so that projects that check in the generated
+    ;; files don't need it.
+    ,@(unless (generated-lisp-file-up-to-date-p c)
+        `((load-op ,(find-system "cffi/c2ffi-generator"))))
     ;; Regenerating the spec file is a lot of headache, so we ignore
     ;; the file modification times, and only communicate the
     ;; dependency to ASDF if the spec file is missing.

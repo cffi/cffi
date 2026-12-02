@@ -86,9 +86,11 @@
 
 (defun c2ffi-executable-available? ()
   ;; This is a hack to determine if c2ffi exists; it assumes if it
-  ;; doesn't exist, we will get a return code other than 0.
-  (zerop (nth-value 2 (uiop:run-program `(,*c2ffi-executable* "-h")
-                                        :ignore-error-status t))))
+  ;; doesn't exist, we will get a return code other than 0, or, on
+  ;; some implementations, an error when it can't be executed at all.
+  (ignore-errors
+   (zerop (nth-value 2 (uiop:run-program `(,*c2ffi-executable* "-h")
+                                         :ignore-error-status t)))))
 
 (defun run-program* (program args &key (output (if *trace-c2ffi* *standard-output* nil))
                                     (error-output (if *trace-c2ffi* *error-output* nil))
@@ -198,8 +200,10 @@
       (if (and spec-path
                (not (zerop (with-input-from-file (s spec-path)
                              (file-length s))))
-               (uiop:timestamp< (file-write-date header-file-path)
-                                (file-write-date spec-path)))
+               ;; Not UIOP:TIMESTAMP<, which older UIOPs lack: loading
+               ;; CFFI-TESTS.ASD loads this.  Both files exist here.
+               (< (file-write-date header-file-path)
+                  (file-write-date spec-path)))
           spec-path            ; it's up to date, just return it as is
           (restart-case
               (regenerate-spec-file)
