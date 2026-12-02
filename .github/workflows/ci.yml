@@ -32,7 +32,12 @@ jobs:
         # Every row here is required: there is nothing left that is
         # expected to fail, so a failure is news.
         include:
-          - { os: ubuntu-latest, lisp: sbcl-bin }
+          # Also builds c2ffi, to run the cffi/c2ffi tests that need it.
+          # The branch has to match the LLVM that apt has to offer: on
+          # Ubuntu 24.04 that's LLVM 18.  When ubuntu-latest moves on,
+          # pick the c2ffi branch for its LLVM, and regenerate the specs
+          # in tests/c2ffi with that c2ffi (see the README there).
+          - { os: ubuntu-latest, lisp: sbcl-bin, c2ffi: llvm-18.1.0, llvm: 18 }
           - { os: ubuntu-latest, lisp: ccl }
           - { os: ubuntu-latest, lisp: ecl }
           - { os: ubuntu-latest, lisp: abcl }
@@ -106,6 +111,48 @@ jobs:
             sudo apt-get install -y --no-install-recommends gcc-multilib libffi-dev:i386
           fi
         # macOS: ffi.h comes with the SDK and libffi.dylib with the system.
+
+      - name: Install LLVM ${{ matrix.llvm }} for c2ffi
+        if: matrix.c2ffi
+        run: |
+          sudo apt-get install -y --no-install-recommends cmake \
+            llvm-${{ matrix.llvm }}-dev libclang-${{ matrix.llvm }}-dev clang-${{ matrix.llvm }}
+
+      # Built once for every commit to the branch, which hardly ever moves.
+      - name: Find c2ffi's ${{ matrix.c2ffi }} branch
+        if: matrix.c2ffi
+        id: c2ffi
+        run: |
+          sha=$(git ls-remote https://github.com/rpav/c2ffi.git refs/heads/${{ matrix.c2ffi }} | cut -f1)
+          test -n "$sha"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      - name: Cache c2ffi
+        if: matrix.c2ffi
+        id: c2ffi-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/c2ffi
+          key: c2ffi-${{ runner.os }}-${{ runner.arch }}-${{ steps.c2ffi.outputs.sha }}
+
+      - name: Build c2ffi
+        if: matrix.c2ffi && steps.c2ffi-cache.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth=1 -b ${{ matrix.c2ffi }} https://github.com/rpav/c2ffi.git "$RUNNER_TEMP/c2ffi"
+          cmake -S "$RUNNER_TEMP/c2ffi" -B "$RUNNER_TEMP/c2ffi/build" -DCMAKE_BUILD_TYPE=Release \
+            -DLLVM_DIR=/usr/lib/llvm-${{ matrix.llvm }}/lib/cmake/llvm \
+            -DClang_DIR=/usr/lib/llvm-${{ matrix.llvm }}/lib/cmake/clang
+          cmake --build "$RUNNER_TEMP/c2ffi/build" -j"$(nproc)"
+          mkdir -p ~/c2ffi/bin
+          cp "$RUNNER_TEMP/c2ffi/build/bin/c2ffi" ~/c2ffi/bin/
+
+      - name: Put c2ffi on the PATH
+        if: matrix.c2ffi
+        run: |
+          ~/c2ffi/bin/c2ffi --help | head -1
+          echo "$HOME/c2ffi/bin" >> "$GITHUB_PATH"
+          # Fail, and don't skip, the tests that need it.
+          echo "CFFI_TESTS_REQUIRE_C2FFI=1" >> "$GITHUB_ENV"
 
       - name: Compute cache key
         id: cache-key
@@ -191,30 +238,25 @@ jobs:
           git clone --depth=1 https://github.com/trivial-features/trivial-features.git ~/lisp/trivial-features
 
       - name: Run the test suite
+        id: tests
         run: |
-          extra=()
-          if [ "$LISP" = abcl ]; then
-            # CFFI's ABCL backend needs JNA, which neither the ABCL
-            # distribution nor Roswell ships, and ABCL's own (require :jna)
-            # only works where Maven can resolve it.
-            curl -fsSL --retry 3 -o "$HOME/jna.jar" \
-              https://repo1.maven.org/maven2/net/java/dev/jna/jna/5.14.0/jna-5.14.0.jar
-            extra=(-e "(java:add-to-classpath \"$HOME/jna.jar\")")
-          fi
           # cffi-tests.asd loads trivial-features while it is being read, so
           # the dependencies have to be there before cffi-tests is quickloaded.
-          # Without a debugger hook an error during loading drops into the
-          # debugger, reads EOF and exits 0 -- a green job that ran no tests.
-          ros "${extra[@]}" \
-              -e '(setf *debugger-hook*
-                        (lambda (condition hook)
-                          (declare (ignore hook))
-                          (format *error-output* "~&Unhandled ~a:~%  ~a~%"
-                                  (type-of condition) condition)
-                          (uiop:quit 3)))' \
+          bash .github/run-lisp.sh \
               -e '(ql:quickload (list "trivial-features" "babel" "rt"))' \
               -e '(ql:quickload "cffi-tests")' \
               -e '(uiop:quit (if (cffi-tests:run-all-cffi-tests) 1 0))'
+
+      # In a fresh image, so that it neither depends on the main suite nor
+      # pulls cl-json and cl-ppcre into it.  Run even when that failed,
+      # as long as everything before it worked.
+      - name: Run the cffi/c2ffi test suite
+        if: ${{ success() || steps.tests.outcome == 'failure' }}
+        run: |
+          bash .github/run-lisp.sh \
+              -e '(ql:quickload (list "trivial-features" "cl-json" "cl-ppcre"))' \
+              -e '(ql:quickload "cffi-tests/c2ffi")' \
+              -e '(uiop:quit (if (cffi-tests/c2ffi:run-c2ffi-tests) 1 0))'
 
   manual:
     name: Manual

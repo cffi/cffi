@@ -81,6 +81,47 @@
      (:file "grovel" :depends-on ("package")))))
   :perform (test-op (o c) (symbol-call :cffi-tests '#:run-all-cffi-tests)))
 
+;;; The tests of CFFI/C2FFI live in a system of their own, so that
+;;; CFFI-TESTS does not need cl-json, cl-ppcre or c2ffi.  Neither does
+;;; this one need c2ffi: the spec files generated from c2ffi-test.h are
+;;; checked in for the architectures CI runs on (see :EXCLUDE-ARCHS),
+;;; and the tests that run c2ffi itself are skipped when it isn't
+;;; installed.  On any other architecture loading this system needs
+;;; c2ffi, to generate the missing spec.
+(defsystem "cffi-tests/c2ffi"
+  :description "Tests for CFFI/C2FFI."
+  :defsystem-depends-on ("cffi/c2ffi")
+  :depends-on ("uiop" "alexandria" "cffi" "cffi/c2ffi" "cffi/c2ffi-generator")
+  :components
+  ((:module "tests/c2ffi"
+    :components
+    ((:c-test-lib "libc2ffitest")
+     (:file "package")
+     (:file "library" :depends-on ("package" "libc2ffitest"))
+     ;; The generated file loads the foreign library itself when
+     ;; :FOREIGN-LIBRARY-NAME and :FOREIGN-LIBRARY-SPEC are given, but
+     ;; then the library would need to be on the search path while the
+     ;; bindings are being generated, so it's loaded by "library".
+     (:cffi/c2ffi-file "c2ffi-test.h"
+      :package #:cffi-tests/c2ffi-bindings
+      :depends-on ("package" "library")
+      :ffi-name-export-predicate "cffi-tests/c2ffi::export-ffi-name-p"
+      :exclude-definitions ("^c2ffi_excluded_")
+      :exclude-archs ("i686-pc-windows-msvc"
+                      "i686-apple-darwin9"
+                      "x86_64-apple-darwin9"
+                      "i386-unknown-freebsd"
+                      "x86_64-unknown-freebsd"
+                      "i386-unknown-openbsd"
+                      "x86_64-unknown-openbsd"
+                      "arm-pc-linux-gnu"
+                      "arm-unknown-linux-androideabi"
+                      "aarch64-unknown-linux-android"
+                      "i686-unknown-linux-android"
+                      "x86_64-unknown-linux-android"))
+     (:file "tests" :depends-on ("package" "c2ffi-test.h")))))
+  :perform (test-op (o c) (symbol-call :cffi-tests/c2ffi '#:run-c2ffi-tests)))
+
 (defsystem "cffi-tests/example"
   :defsystem-depends-on ("cffi-grovel")
   :entry-point "cffi-example::entry-point"

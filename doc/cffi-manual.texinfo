@@ -161,6 +161,7 @@ software or the use or other dealings in the software.}
 * Callbacks::
 * The Groveller::
 * Static Linking::
+* The c2ffi Generator::         Generating bindings from C headers.
 * Limitations::
 * Platform-specific features::  Details about the underlying system.
 * Glossary::                    List of CFFI-specific terms and meanings.
@@ -1696,30 +1697,34 @@ know which ones you care about.}
 @chapter Wrapper generators
 
 @cffi{}'s interface is designed for human programmers, being aimed at
-aesthetic as well as technical sophistication.  However, there are a
-few programs aimed at translating C and C++ header files, or
-approximations thereof, into @cffi{} forms constituting a foreign
-interface to the symbols in those files.
+aesthetic as well as technical sophistication.  However, there are
+programs that translate C header files into @cffi{} forms constituting
+a foreign interface to the symbols in those files.
 
-These wrapper generators are known to support output of @cffi{} forms.
+@cffi{} comes with one, @code{cffi/c2ffi}, described in @ref{The c2ffi
+Generator}.  It uses @uref{https://github.com/rpav/c2ffi,,c2ffi}, a
+program built on Clang that turns C headers into a @acronym{JSON}
+description of what they declare, and is integrated with
+@acronym{ASDF}.  Other wrapper generators known to output @cffi{} forms
+include:
 
 @table @asis
-@item @uref{http://www.cliki.net/Verrazano,Verrazano}
-Designed specifically for Common Lisp.  Uses @acronym{GCC}'s parser
-output in @acronym{XML} format to discover functions, variables, and
-other header file data.  This means you need @acronym{GCC} to generate
-forms; on the other hand, the parser employed is mostly compliant with
-@acronym{ANSI} C.
+@item @uref{https://github.com/rpav/cl-autowrap,,cl-autowrap}
+Also uses c2ffi, and generates bindings with an interface of its own,
+built on @code{cffi-sys}.
 
-@item @uref{http://www.cliki.net/SWIG,SWIG}
+@item @uref{https://github.com/borodust/claw,,claw}
+Uses libclang directly, and handles C++ as well as C.
+
+@item @uref{https://www.swig.org/,,SWIG}
 A foreign interface generator originally designed to generate Python
 bindings, it has been ported to many other systems, including @cffi{}
 in version 1.3.28.  Includes its own C declaration munger, not
 intended to be fully-compliant with @acronym{ANSI} C.
 @end table
 
-First, this manual does not describe use of these other programs; they
-have documentation of their own.  If you have problems using a
+Other than @code{cffi/c2ffi}, this manual does not describe these
+programs; they have documentation of their own.  If you have problems using a
 generated interface, please look at the output @cffi{} forms and
 verify that they are a correct @cffi{} interface to the library in
 question; if they are correct, contact @cffi{} developers with
@@ -6652,7 +6657,7 @@ CFFI> (get-callback 'sum)
 @c ===================================================================
 @c CHAPTER: The Groveller
 
-@node The Groveller, Limitations, Callbacks, Top
+@node The Groveller, Static Linking, Callbacks, Top
 @chapter The Groveller
 
 @cffi{}-Grovel is a tool which makes it easier to write @cffi{}
@@ -7037,7 +7042,7 @@ invocation.
 @c ===================================================================
 @c CHAPTER: Static Linking
 
-@node Static Linking, Limitations, The Groveller, Top
+@node Static Linking, The c2ffi Generator, The Groveller, Top
 @chapter Static Linking
 
 On recent enough versions of supported implementations (currently, GNU
@@ -7083,9 +7088,417 @@ except as an intermediate step dependency towards building
 
 
 @c ===================================================================
+@c CHAPTER: The c2ffi Generator
+
+@node The c2ffi Generator, Limitations, Static Linking, Top
+@chapter The c2ffi Generator
+@cindex c2ffi
+@cindex generating bindings
+
+@code{cffi/c2ffi} generates a complete @cffi{} binding from a C header
+file.  Its input is one @file{.h} file, which may of course
+@code{#include} others, and its output is a Lisp file with the
+@code{defcfun}, @code{defcstruct}, @code{defcenum} and other forms for
+everything that header declares.  It is integrated with @acronym{ASDF},
+much like @ref{The Groveller}.
+
+It works in two steps:
+
+@enumerate
+@item
+@uref{https://github.com/rpav/c2ffi,,c2ffi}, a separate program built on
+Clang, parses the header and writes out what it found as @acronym{JSON}:
+a @dfn{spec file}.  Since the sizes of types and the layout of structures
+vary between platforms, there is a spec file for each target
+architecture, such as @code{x86_64-pc-linux-gnu}.
+
+@item
+@code{cffi/c2ffi} turns the spec file for the architecture it is
+running on into a Lisp file of @cffi{} definitions, which @acronym{ASDF}
+then compiles and loads like any other.
+@end enumerate
+
+Only the first step needs c2ffi, and only when the header changes.  So
+the author of a binding runs it, for every architecture at once, and
+checks the spec files into the binding's repository: whoever builds the
+binding after that needs neither c2ffi nor the C headers, which saves
+them having to build c2ffi against the right version of Clang.
+
+The second step needs the @code{cffi/c2ffi-generator} system, which
+depends on @code{cl-json} and @code{cl-ppcre}.  It is only loaded when
+there is something to generate, so a project that wants to spare its
+users even these can check in the generated Lisp files too.  It then has
+to remember to regenerate them, by deleting them, whenever it updates
+its spec files or @code{cffi/c2ffi} changes the code it generates.
+
+The generated bindings stay as close to C as they can: names keep their
+case and their underscores, so @code{SDL_CreateWindow} becomes the
+symbol @code{|SDL_CreateWindow|}.  That makes the C documentation and
+examples easy to follow from Lisp.  The usual approach is to have the
+bindings in a package of their own, and to build a Lispier interface on
+top of it, in another package, with @code{with-} macros that manage
+resources and so on; this can also be done with hooks that change how
+names and types are generated (@pxref{c2ffi Hooks}).
+
+The examples in this chapter, and the test suite of @code{cffi/c2ffi},
+in @file{tests/c2ffi/} in the @cffi{} sources, should be enough to get
+started.  For real-world examples, see
+@uref{https://github.com/hu-dwim/hu.dwim.zlib,,hu.dwim.zlib},
+@uref{https://github.com/hu-dwim/hu.dwim.sdl,,hu.dwim.sdl},
+@uref{https://github.com/hu-dwim/hu.dwim.bluez,,hu.dwim.bluez} and
+@uref{https://github.com/attila-lendvai/hu.dwim.mosquitto,,hu.dwim.mosquitto}.
+
+@menu
+* c2ffi ASDF Integration::      The @code{:cffi/c2ffi-file} component.
+* c2ffi Component Options::     What the component can be told.
+* c2ffi Hooks::                 Changing the names and types generated.
+* c2ffi Generated Code::        What comes out, and what doesn't.
+@end menu
+
+@node c2ffi ASDF Integration, c2ffi Component Options, The c2ffi Generator, The c2ffi Generator
+@section ASDF Integration
+
+Say a library comes with @file{zlib.h}.  Next to it, in the binding's
+sources, goes a header of our own that includes it, @file{zlib-ffi.h}:
+
+@example
+#include <zlib.h>
+@end example
+
+@noindent
+and the system definition uses a @code{:cffi/c2ffi-file} component for
+it:
+
+@lisp
+(defsystem "zlib-binding"
+  :defsystem-depends-on ("cffi/c2ffi")
+  :depends-on ("cffi")
+  :serial t
+  :components
+  ((:file "package")
+   (:cffi/c2ffi-file "zlib-ffi.h"
+    :package #:zlib-ffi
+    :foreign-library-name "zlib-ffi::libz"
+    :foreign-library-spec ((:darwin (:or "libz.dylib"))
+                           (:unix (:or "libz.so.1" "libz.so"))
+                           (:windows "zlib1.dll")
+                           (t (:default "libz")))
+    ;; Leave out what zlib.h brought in from the system headers.
+    :include-sources ("zlib\\.h$" "zconf\\.h$")
+    :exclude-sources :all)
+   (:file "zlib")))
+@end lisp
+
+@code{:defsystem-depends-on} loads @code{cffi/c2ffi}, which defines the
+component class, before the rest of the system definition is read.  The
+bindings are generated into, and take over, the package that
+@code{:package} names; @file{package.lisp} would typically just define
+it, with no @code{:use}, along with the package of the Lispier
+interface in @file{zlib.lisp}:
+
+@lisp
+(defpackage #:zlib-ffi
+  (:use))
+
+(defpackage #:zlib
+  (:use #:common-lisp)
+  (:export #:compress #:uncompress))
+@end lisp
+
+For a header named @file{zlib-ffi.h} and the architecture
+@code{x86_64-pc-linux-gnu}, the spec file is
+@file{zlib-ffi.x86_64-pc-linux-gnu.spec}, and the generated file
+@file{zlib-ffi.x86_64-pc-linux-gnu.lisp}, both next to the header (and
+not in @acronym{ASDF}'s output cache).
+
+@subheading Generating the spec files
+
+@deffn {Function} cffi/c2ffi:generate-spec system &key force
+Run c2ffi on the headers of every @code{:cffi/c2ffi-file} component in
+@var{system} whose spec file is missing or older than the header.  This
+is not part of the normal build: run it after changing a header.  It
+needs the @command{c2ffi} executable.
+
+c2ffi is first run for the local architecture, and that has to work.
+It is then run for each of the other architectures that
+@code{cffi/c2ffi} knows of, except those in the component's
+@code{:exclude-archs}; failing for any of those is only a warning,
+since they may need C headers that aren't installed.  A header that
+includes nothing from the system, like the one in @cffi{}'s tests, can
+have its spec files generated for every architecture on any one host.
+
+Spec files that are newer than their header are left alone, even with
+@var{force}: delete them to have them made again.
+@end deffn
+
+Building the system without a spec file for the local architecture also
+runs c2ffi, as @code{generate-spec} would, and fails if c2ffi isn't
+there.
+A spec file that is there but older than its header is used as it is.
+
+@impnote{The spec files record the pathname of the header that each
+definition came from, which ends up in comments in the generated file.
+They are absolute pathnames, of the header on the machine where c2ffi
+ran.}
+
+@subheading Getting c2ffi
+
+c2ffi has to be built from its sources, against the Clang libraries of
+the version of @acronym{LLVM} that its branch is named after; the
+branches for @acronym{LLVM} 18 and 21 are the most recent ones.  On
+Debian or Ubuntu, for example:
+
+@example
+$ sudo apt-get install cmake llvm-18-dev libclang-18-dev clang-18
+$ git clone -b llvm-18.1.0 https://github.com/rpav/c2ffi.git
+$ cmake -S c2ffi -B c2ffi/build -DCMAKE_BUILD_TYPE=Release
+$ cmake --build c2ffi/build
+@end example
+
+@noindent
+leaves the executable in @file{c2ffi/build/bin/c2ffi}.  It is looked
+for on the @env{PATH}, unless a component says otherwise with
+@code{:c2ffi-executable}.
+
+@node c2ffi Component Options, c2ffi Hooks, c2ffi ASDF Integration, The c2ffi Generator
+@section Component Options
+
+Besides the usual options of @acronym{ASDF} components, such as
+@code{:depends-on}, a @code{:cffi/c2ffi-file} component takes the
+following.  Each rule, in the options that take rules, is a string with
+a @code{cl-ppcre} regular expression, and a definition or a source
+matches a list of rules when any of them matches it; @code{:all}
+matches everything.
+
+@table @code
+@item :package
+The package to generate the bindings into.  It is created if it doesn't
+exist, and is redefined, by @code{uiop:define-package}, to use no other
+package.  As the bindings take it over, it shouldn't be the package of
+any other code.
+
+@item :foreign-library-name
+@itemx :foreign-library-spec
+When both are given, the generated file starts with a
+@code{define-foreign-library} form of that name, with the spec as its
+clauses (@pxref{define-foreign-library}), followed by a
+@code{use-foreign-library}.  The name is a symbol, or a string to be
+read as one when the bindings are generated.
+
+The library is loaded while the bindings are generated as well, as
+every form but @code{defcfun} and constant definitions is evaluated
+then, so it has to be found at that time too.  Leave these out to load
+the library some other way, from a file the component depends on, say.
+
+@item :include-definitions
+@itemx :exclude-definitions
+Rules matched against the C names of definitions.
+
+@item :include-sources
+@itemx :exclude-sources
+Rules matched against the file that a definition comes from, as the
+spec file records it: usually an absolute pathname.
+
+A definition is generated if it is included by name; otherwise, if it
+is not excluded, by name or by source, and either it is included by
+source or there is no @code{:exclude-sources :all}.  So
+@code{:exclude-sources :all} with some @code{:include-sources} keeps
+only what is defined in the files those match, and anything can be
+brought back by name with @code{:include-definitions}.  By default
+everything is generated, which for a header that includes system
+headers is a lot more than what it declares itself.
+
+@code{#define}s are included in the spec file through a header that
+c2ffi makes on the fly, but their recorded source is where they were
+defined.  Some that the compiler defines itself come from
+@code{<command line>}.
+
+@item :prelude
+Text for the generated file, after the forms that define the package and
+the foreign library and before the bindings: a string, copied as it is,
+a pathname of a file to be copied, relative to the component's pathname,
+or a function of one argument, which it can call with each form it wants
+to emit.
+
+@item :ffi-name-transformer
+@itemx :ffi-name-export-predicate
+@itemx :ffi-type-transformer
+@itemx :callback-factory
+Hooks: @pxref{c2ffi Hooks}.
+
+@item :emit-generated-name-mappings
+Whether to end the generated file with the variables that map the C
+names to the Lisp ones (@pxref{c2ffi Generated Code}).  True by
+default.
+
+@item :sys-include-paths
+A list of directories that c2ffi should search for system headers.
+
+@item :exclude-archs
+A list of the architectures, such as @code{"i686-pc-windows-msvc"}, not
+to generate spec files for.  The others are, at the time of writing,
+@code{i686} and @code{x86_64} Linux, Windows, macOS, FreeBSD and
+OpenBSD, @code{arm} and @code{aarch64} Linux, @code{aarch64} macOS, and
+Android on all four.
+
+@item :c2ffi-executable
+The c2ffi executable, if not @code{"c2ffi"} on the @env{PATH}.
+
+@item :trace-c2ffi
+When true, show how c2ffi is run and what it says, and keep the
+temporary files it is given.
+@end table
+
+@node c2ffi Hooks, c2ffi Generated Code, c2ffi Component Options, The c2ffi Generator
+@section Hooks
+
+Hooks change how names and types are generated.  Each one is given as a
+function designator, or as a string naming one, to be read when the
+bindings are generated.  The string form is what can go into a system
+definition, and the function it names, as everything else the bindings
+need while they are being generated, has to have been loaded by then:
+put it in a file that comes before the component, and that the
+component depends on.
+
+Every hook is called with some keyword arguments besides those
+described here, and should accept and ignore them, with @code{&key
+&allow-other-keys}, so that more can be passed in the future.
+
+@deffn {Hook} ffi-name-transformer name kind &key
+Called with the C @var{name} of everything generated, a string, to
+make its Lisp name: a string, interned in the bindings' package, or a
+symbol, used as it is.  @var{kind} is one of @code{:function},
+@code{:variable}, @code{:constant}, @code{:type}, @code{:struct},
+@code{:union}, @code{:enum}, @code{:field}, @code{:argument} and
+@code{:member} (of an enum).  The default,
+@code{cffi/c2ffi:default-ffi-name-transformer}, returns the name
+unchanged.
+
+These exported functions can help write one:
+@code{cffi/c2ffi:camelcased?}, which tells whether a name is in
+camelCase; @code{cffi/c2ffi:camelcase-to-dash-separated} and
+@code{cffi/c2ffi:maybe-camelcase-to-dash-separated}, which turn
+@code{fooBar} into @code{foo-bar}, the latter only when the name is in
+camelCase; and @code{cffi/c2ffi:change-case-to-readtable-case}, which
+upcases or downcases a name as the readtable would.
+
+@lisp
+(defun lispify (name kind &key &allow-other-keys)
+  (let ((name (cffi/c2ffi:change-case-to-readtable-case
+               (substitute #\- #\_ name))))
+    (if (eq kind :constant)
+        (format nil "+~A+" name)
+        name)))
+@end lisp
+@end deffn
+
+@deffn {Hook} ffi-name-export-predicate symbol &key
+Called with the Lisp name of everything generated: those for which it
+returns true are exported from the bindings' package.  The default
+exports nothing.
+@end deffn
+
+@deffn {Hook} ffi-type-transformer type context &key
+Called with each @cffi{} type that the generator came up with, to
+return the one to use: those of arguments, return values, fields,
+typedefs, variables and constants.  @var{context} says where it is
+used, in a list that starts with a keyword such as @code{:function},
+@code{:struct}, @code{:union}, @code{:typedef} or @code{:variable},
+followed by the C names involved: for instance @code{(:function "puts"
+"s")} for an argument, or @code{(:function "puts" :return-type)}.  The default,
+@code{cffi/c2ffi:default-ffi-type-transformer}, turns @code{(:pointer
+:char)} into @code{:string} and returns any other type unchanged; a
+transformer can call it for the types it doesn't handle itself.
+@end deffn
+
+@deffn {Hook} callback-factory &key
+Called once, before generating anything, to return up to two functions,
+as multiple values, each of which returns a list of forms to add to the
+generated file.  The first is called after each definition is generated,
+with the form generated, the second once, at the end, with no arguments.
+@end deffn
+
+@node c2ffi Generated Code,  , c2ffi Hooks, The c2ffi Generator
+@section Generated Code
+
+With the default hooks, these declarations
+
+@example
+#define BUFFER_SIZE 4096
+struct point @{ int x; int y; @};
+typedef void (*callback)(void *data);
+int point_distance(const struct point *a, const struct point *b);
+@end example
+
+@noindent
+become these definitions (printed here with the package prefixes left
+out):
+
+@lisp
+(defcstruct (|point| :size 8)
+  (|x| :int :offset 0)
+  (|y| :int :offset 4))
+
+(defctype |callback| function-pointer)
+
+(defcfun ("point_distance" |point_distance|) :int
+  (|a| (:pointer (:struct |point|)))
+  (|b| (:pointer (:struct |point|))))
+
+(alexandria:define-constant BUFFER_SIZE 4096)
+@end lisp
+
+@itemize
+@item
+Structures and unions get their size, and structures the offset of each
+field, from the spec file, which is why there is one for each
+architecture.  Structures and unions with no name get generated names,
+such as @code{anon-struct-1}.
+
+@item
+All function pointers are of the type @code{function-pointer}, which is
+defined as @code{:pointer} in the bindings' package.
+
+@item
+Enums are defined with @code{defcenum}, or with @code{defbitfield} when
+most of their values have a single bit set.
+
+@item
+Variadic functions are defined with @code{&rest} (@pxref{defcfun}).
+
+@item
+@code{#define}s whose value is an integer or a floating-point number,
+even after the C compiler evaluated an expression to get it, become
+constants.  The others are left out, including, with the c2ffi of this
+writing, those whose value is a string.
+
+@item
+Inline functions are left out, as there is nothing in the library to
+call.  Functions that take or return structures by value are generated,
+and need @code{cffi-libffi} (@pxref{Foreign Structure Types}) to be
+called.
+
+@item
+Definitions that use types that are not defined, such as those left out
+by a rule, are left out themselves, with a comment in the generated file
+saying so.  A missing type only behind a pointer becomes @code{:void}
+instead, and a structure field of a missing type is left out of the
+structure.
+@end itemize
+
+Unless @code{:emit-generated-name-mappings} is false, the generated file
+ends by defining these variables, in the bindings' package, each an
+alist from the C names of one kind of definition to the Lisp names they
+got: @code{+function-names+}, @code{+struct-names+},
+@code{+union-names+}, @code{+variable-names+}, @code{+type-names+},
+@code{+constant-names+}, @code{+argument-names+} and
+@code{+field-names+}.
+
+
+@c ===================================================================
 @c CHAPTER: Limitations
 
-@node Limitations, Platform-specific features, The Groveller, Top
+@node Limitations, Platform-specific features, The c2ffi Generator, Top
 @chapter Limitations
 
 These are @cffi{}'s limitations across all platforms; for information
