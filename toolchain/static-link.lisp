@@ -72,6 +72,7 @@
                         (setf asdf:*central-registry* ',asdf:*central-registry*)
                         (initialize-source-registry ',asdf::*source-registry-parameter*)
                         (initialize-output-translations ',asdf::*output-translations-parameter*)
+                        (pushnew :static-image-op *features*)
                         (upgrade-asdf)
                         ,@(when quicklisp-home
                             ;; Quicklisp's setup loads every file in
