@@ -141,6 +141,16 @@
        :long 131072 :int))
   "131072")
 
+;;; More than one variadic int, so that one that's laid out in the
+;;; wrong place shows.  On arm64 macOS they all go on the stack.
+(deftest funcall.varargs.ints
+    (with-foreign-pointer-as-string (s 100)
+      (setf (mem-ref s :char) 0)
+      (foreign-funcall-varargs
+       "sprintf" (:pointer s :string "%d %d %u")
+       :int 1 :int -2 :unsigned-int 4000000000 :int))
+  "1 -2 4000000000")
+
 ;;; There is no FUNCALL.VARARGS.FLOAT as floats are promoted to double
 ;;; when passed as variable arguments.  Currently this fails in SBCL
 ;;; and CMU CL on Darwin/ppc.
