@@ -290,6 +290,27 @@ WITH-POINTER-TO-VECTOR-DATA."
       `(with-alien ((,function (* (function ,rettype ,@types)) ,ptr))
          (alien-funcall ,function ,@fargs)))))
 
+;;; Apple's arm64 ABI gives every variadic argument an 8-byte stack
+;;; slot of its own, but SBCL (as of 2.6.11) lays them out at their
+;;; natural size, so consecutive :INTs end up 4 bytes apart and the
+;;; callee reads garbage from the second one on.  Pass them as 64-bit
+;;; integers instead: little-endian, the callee finds the 32-bit value
+;;; where it expects it.  (After the default argument promotions, :INT
+;;; and :UNSIGNED-INT are the only types narrower than 8 bytes left.)
+#+(and darwin arm64)
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defun varargs-widen-integers (varargs)
+    (loop for rest on varargs by #'cddr
+          append (if (null (cdr rest))
+                     (list (car rest)) ; the trailing return type
+                     (destructuring-bind (type value &rest ignored) rest
+                       (declare (ignore ignored))
+                       (list (case type
+                               (:int :long-long)
+                               (:unsigned-int :unsigned-long-long)
+                               (t type))
+                             value))))))
+
 ;;; A Win64 callee reads its variadic arguments from the integer
 ;;; registers and the stack: va_arg has no way to look at the XMM
 ;;; registers, which is where SBCL puts a double whatever the alien
@@ -322,7 +343,8 @@ WITH-POINTER-TO-VECTOR-DATA."
                                                     (append #+(and darwin arm64)
                                                             '(&optional)
                                                             #+win32 (varargs-floats-as-integers varargs)
-                                                            #-win32 varargs)))
+                                                            #+(and darwin arm64) (varargs-widen-integers varargs)
+                                                            #-(or win32 (and darwin arm64)) varargs)))
                      ,@args))
 
 (defmacro %foreign-funcall-pointer-varargs (pointer fixed-args varargs
@@ -333,7 +355,8 @@ WITH-POINTER-TO-VECTOR-DATA."
                                                     (append #+(and darwin arm64)
                                                             '(&optional)
                                                             #+win32 (varargs-floats-as-integers varargs)
-                                                            #-win32 varargs)))
+                                                            #+(and darwin arm64) (varargs-widen-integers varargs)
+                                                            #-(or win32 (and darwin arm64)) varargs)))
                              ,@args))
 
 
