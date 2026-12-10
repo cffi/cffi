@@ -68,7 +68,10 @@ jobs:
           # Hence the pinned version: that step builds the download URL
           # itself, so it cannot ask Roswell what the newest CCL is.
           - { os: macos-latest, lisp: ccl-bin/system, ccl_arm64: '1.14' }
-          - { os: windows-latest, lisp: sbcl-bin, shell: 'msys2 {0}' }
+          - { os: windows-latest, lisp: sbcl-bin, shell: 'msys2 {0}', msystem: UCRT64 }
+          # MSYS2 has no GCC for arm64, only Clang, so gcc-compat stands
+          # in for the "gcc" that CFFI's toolchain runs on Windows.
+          - { os: windows-11-arm, lisp: sbcl-bin, shell: 'msys2 {0}', msystem: CLANGARM64, cc: gcc-compat }
           # Tracks the development versions of the libraries CFFI is
           # developed alongside, as the Travis setup used to.
           - { os: ubuntu-latest, lisp: sbcl-bin, deps: git }
@@ -84,18 +87,20 @@ jobs:
         if: runner.os == 'Windows'
         uses: msys2/setup-msys2@v2
         with:
-          # MINGW64 is deprecated in favour of UCRT64, which links the
-          # Universal CRT instead of the ancient msvcrt.dll.
-          msystem: UCRT64
+          # UCRT64 on x86-64 -- MINGW64 is deprecated in favour of it,
+          # since it links the Universal CRT instead of the ancient
+          # msvcrt.dll -- and CLANGARM64 on arm64.
+          msystem: ${{ matrix.msystem }}
           # Roswell shells out to what it finds on PATH, so let it see the
           # runner's tools as well as MSYS2's.
           path-type: inherit
-          install: >-
-            make
-            mingw-w64-ucrt-x86_64-gcc
-            mingw-w64-ucrt-x86_64-libffi
-            mingw-w64-ucrt-x86_64-pkgconf
-            mingw-w64-ucrt-x86_64-roswell
+          install: make
+          # pacboy adds the msystem's package prefix to the :p packages.
+          pacboy: >-
+            ${{ matrix.cc || 'gcc' }}:p
+            libffi:p
+            pkgconf:p
+            roswell:p
 
       - name: Install C dependencies
         if: runner.os == 'Linux'
