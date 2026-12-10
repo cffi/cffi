@@ -59,6 +59,11 @@
     (foreign-funcall "labs" :long -131072 :long)
   131072)
 
+;;; libtest also exports _underscore_twin, which returns 2.
+(deftest funcall.underscore-twin
+    (foreign-funcall "underscore_twin" :int)
+  1)
+
 #-cffi-sys::no-long-long
 (deftest funcall.long-long
     (foreign-funcall "my_llabs" :long-long -9223372036854775807 :long-long)

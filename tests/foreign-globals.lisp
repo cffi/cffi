@@ -303,6 +303,14 @@
     (foreign-symbol-pointer "surely-undefined?")
   nil)
 
+;;; libtest also exports _underscore_twin_var, which holds 2.
+(defcvar "underscore_twin_var" :int)
+
+(deftest foreign-globals.underscore-twin
+    (values *underscore-twin-var*
+            (mem-ref (foreign-symbol-pointer "underscore_twin_var") :int))
+  1 1)
+
 (deftest foreign-globals.error.1
     (handler-case (foreign-symbol-pointer 'not-a-string)
       (type-error () t))

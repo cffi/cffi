@@ -528,6 +528,13 @@
       (values (ns-fun1) (ns-fun2))
     t nil))
 
+;;; libtest also exports _underscore_twin, which returns 2.
+(defcfun "underscore_twin" :int)
+
+(deftest defcfun.underscore-twin
+    (underscore-twin)
+  1)
+
 ;;;# stdcall
 
 #+(and x86 windows (not cffi-sys::no-stdcall))
