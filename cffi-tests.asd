@@ -113,7 +113,8 @@
                      "i686-pc-linux-gnu"
                      "aarch64-pc-linux-gnu"
                      "aarch64-apple-darwin9"
-                     "x86_64-pc-windows-msvc"))
+                     "x86_64-pc-windows-msvc"
+                     "aarch64-pc-windows-msvc"))
      (:file "tests" :depends-on ("package" "c2ffi-test.h")))))
   :perform (test-op (o c) (symbol-call :cffi-tests/c2ffi '#:run-c2ffi-tests)))
 

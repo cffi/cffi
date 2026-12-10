@@ -19,6 +19,7 @@ the spec files c2ffi made from the header are checked in, for
 - `aarch64-pc-linux-gnu`
 - `aarch64-apple-darwin9`
 - `x86_64-pc-windows-msvc`
+- `aarch64-pc-windows-msvc`
 
 On any other architecture, loading the system runs c2ffi to make the
 missing spec.  The test that runs c2ffi itself, checking that the spec
