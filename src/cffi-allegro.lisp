@@ -414,12 +414,7 @@ WITH-POINTER-TO-VECTOR-DATA."
 
 ;;;# Foreign Globals
 
-(defun convert-external-name (name)
-  "Add an underscore to NAME if necessary for the ABI."
-  #+macosx (concatenate 'string "_" name)
-  #-macosx name)
-
 (defun %foreign-symbol-pointer (name library)
   "Returns a pointer to a foreign symbol NAME."
   (declare (ignore library))
-  (prog1 (ff:get-entry-point (convert-external-name name))))
+  (prog1 (ff:get-entry-point name)))
