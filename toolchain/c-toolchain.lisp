@@ -147,7 +147,7 @@
               ,@(when (elf-fixed-address-executable-p
                        (subpathname linkset "lisp.run"))
                   '("-no-pie"))
-              #-(or sunos darwin) "-Wl,--export-dynamic")
+              #-(or sunos darwin windows) "-Wl,--export-dynamic")
             *ld-dll-flags* (list* #+darwin "-dynamiclib" ;; -bundle ?
                                   #-darwin "-shared"
                                   *cc-flags*)))))
@@ -245,7 +245,9 @@
            #+freebsd (list "-I" "/usr/local/include/")
            (split-cflags (getenv "CFLAGS")))
           *ld* *cc*
-          *ld-exe-flags* `(,@arch-flags #-(or sunos darwin) "-Wl,--export-dynamic")
+          ;; --export-dynamic is ELF-only: GNU ld ignores it on Windows,
+          ;; but lld, which Clang uses there, rejects it.
+          *ld-exe-flags* `(,@arch-flags #-(or sunos darwin windows) "-Wl,--export-dynamic")
           *ld-dll-flags* (list* #+darwin "-dynamiclib" ;; -bundle ?
                                 #-darwin "-shared"
                                 *cc-flags*)
