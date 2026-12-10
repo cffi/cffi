@@ -68,6 +68,7 @@ jobs:
           # Hence the pinned version: that step builds the download URL
           # itself, so it cannot ask Roswell what the newest CCL is.
           - { os: macos-latest, lisp: ccl-bin/system, ccl_arm64: '1.14' }
+          - { os: macos-latest, lisp: allegro }
           - { os: windows-latest, lisp: sbcl-bin, shell: 'msys2 {0}', msystem: UCRT64 }
           # MSYS2 has no GCC for arm64, only Clang, so gcc-compat stands
           # in for the "gcc" that CFFI's toolchain runs on Windows.
