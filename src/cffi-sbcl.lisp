@@ -314,11 +314,13 @@ WITH-POINTER-TO-VECTOR-DATA."
 ;;; registers and the stack: va_arg has no way to look at the XMM
 ;;; registers, which is where SBCL puts a double whatever the alien
 ;;; function type says -- marking the arguments &optional makes no
-;;; difference there.  So hand a float across as its bit pattern in an
-;;; integer slot, which is the one place the callee will read it from.
-;;; 32-bit Windows passes every variadic argument on the stack, so it
-;;; doesn't need this, and its SBCL has no DOUBLE-FLOAT-BITS anyway.
-#+(and win32 x86-64)
+;;; difference there.  Windows on arm64 is the same, with X0-X7 for
+;;; the integer registers and the D registers left unread.  So hand a
+;;; float across as its bit pattern in an integer slot, which is the one
+;;; place the callee will read it from.  32-bit Windows passes every
+;;; variadic argument on the stack, so it doesn't need this, and its
+;;; SBCL has no DOUBLE-FLOAT-BITS anyway.
+#+(and win32 (or x86-64 arm64))
 (defun varargs-floats-as-integers (varargs)
   (loop for rest on varargs by #'cddr
         append (if (null (cdr rest))
@@ -342,9 +344,9 @@ WITH-POINTER-TO-VECTOR-DATA."
                                                     ;; versions of SBCL.
                                                     (append #+(and darwin arm64)
                                                             '(&optional)
-                                                            #+(and win32 x86-64) (varargs-floats-as-integers varargs)
+                                                            #+(and win32 (or x86-64 arm64)) (varargs-floats-as-integers varargs)
                                                             #+(and darwin arm64) (varargs-widen-integers varargs)
-                                                            #-(or (and win32 x86-64) (and darwin arm64)) varargs)))
+                                                            #-(or (and win32 (or x86-64 arm64)) (and darwin arm64)) varargs)))
                      ,@args))
 
 (defmacro %foreign-funcall-pointer-varargs (pointer fixed-args varargs
@@ -354,9 +356,9 @@ WITH-POINTER-TO-VECTOR-DATA."
                                                (and varargs
                                                     (append #+(and darwin arm64)
                                                             '(&optional)
-                                                            #+(and win32 x86-64) (varargs-floats-as-integers varargs)
+                                                            #+(and win32 (or x86-64 arm64)) (varargs-floats-as-integers varargs)
                                                             #+(and darwin arm64) (varargs-widen-integers varargs)
-                                                            #-(or (and win32 x86-64) (and darwin arm64)) varargs)))
+                                                            #-(or (and win32 (or x86-64 arm64)) (and darwin arm64)) varargs)))
                              ,@args))
 
 
