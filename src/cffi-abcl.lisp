@@ -301,35 +301,67 @@ WITH-POINTER-TO-VECTOR-DATA."
       (make-shareable-vector size :element-type '(unsigned-byte 8)) ;; abcl-1.6.2-dev, upcoming abcl-1.7.0
       (make-array size :element-type '(unsigned-byte 8))))
 
-(let ((method (jmethod "com.sun.jna.Pointer"
-                       (jna-setter :char) "long" (jna-setter-arg-type :char))))
-  (defun copy-to-foreign-vector (vector foreign-pointer)
-    (loop for i below (length vector)
-       do
-         (jcall-raw method
-                    foreign-pointer i
-                    (aref vector i)))))
+(defun vector-element-foreign-type (vector)
+  "Return the foreign type and size of VECTOR's elements."
+  (let ((element-type (array-element-type vector)))
+    (cond ((equal element-type '(unsigned-byte 8)) (values :unsigned-char 1))
+          ((equal element-type '(unsigned-byte 16)) (values :unsigned-short 2))
+          ((equal element-type '(unsigned-byte 32)) (values :unsigned-int 4))
+          (t (error 'type-error
+                    :datum vector
+                    :expected-type '(or (vector (unsigned-byte 8))
+                                        (vector (unsigned-byte 16))
+                                        (vector (unsigned-byte 32))))))))
 
-;; hand-roll the jna-getter method instead of calling %mem-ref every time through
-(let ((method (jmethod "com.sun.jna.Pointer" (jna-getter :char) "long")))
+;; hand-roll the jna-setter and jna-getter methods instead of calling
+;; %mem-set and %mem-ref every time through
+(let ((methods (loop for type in '(:unsigned-char :unsigned-short :unsigned-int)
+                     collect (cons type (jmethod "com.sun.jna.Pointer"
+                                                 (jna-setter type) "long"
+                                                 (jna-setter-arg-type type))))))
+  (defun copy-to-foreign-vector (vector foreign-pointer)
+    (multiple-value-bind (type size) (vector-element-foreign-type vector)
+      (let ((method (cdr (assoc type methods)))
+            (bits (* 8 size)))
+        (loop for i below (length vector)
+              for value = (aref vector i)
+              do (jcall-raw method foreign-pointer (* i size)
+                            ;; JNA takes signed Java integers
+                            (if (logbitp (1- bits) value)
+                                (- value (ash 1 bits))
+                                value)))))))
+
+(let ((methods (loop for type in '(:unsigned-char :unsigned-short :unsigned-int)
+                     collect (cons type (jmethod "com.sun.jna.Pointer"
+                                                 (jna-getter type) "long")))))
   (defun copy-from-foreign-vector (vector foreign-pointer)
-    (loop for i below (length vector)
-       do (setf (aref vector i)
-                (java:jobject-lisp-value (jcall-raw method foreign-pointer i))))))
+    (multiple-value-bind (type size) (vector-element-foreign-type vector)
+      (let ((method (cdr (assoc type methods)))
+            (bits (* 8 size)))
+        (loop for i below (length vector)
+              do (setf (aref vector i)
+                       (ldb (byte bits 0)
+                            (java:jobject-lisp-value
+                             (jcall-raw method foreign-pointer (* i size))))))))))
 
 (defmacro with-pointer-to-vector-data ((ptr-var vector) &body body)
   "Bind PTR-VAR to a foreign pointer to the data in VECTOR."
   (let ((vector-sym (gensym "VECTOR"))
-        (heap-pointer (gethash vector *static-vector-pointer*)))
-    (if heap-pointer
-        `(let ((,ptr-var ,heap-pointer))
-           (progn ,@body))
-        `(let ((,vector-sym ,vector))
-           (with-foreign-pointer (,ptr-var (length ,vector-sym))
-             (copy-to-foreign-vector ,vector-sym ,ptr-var)
-             (unwind-protect
-                  (progn ,@body)
-               (copy-from-foreign-vector ,vector-sym ,ptr-var)))))))
+        (heap-pointer (gensym "HEAP-POINTER"))
+        (body-fn (gensym "BODY")))
+    `(let ((,vector-sym ,vector))
+       (flet ((,body-fn (,ptr-var) ,@body))
+         (let ((,heap-pointer (gethash ,vector-sym *static-vector-pointer*)))
+           (if ,heap-pointer
+               (,body-fn ,heap-pointer)
+               (with-foreign-pointer
+                   (,ptr-var (* (length ,vector-sym)
+                                (nth-value 1 (vector-element-foreign-type
+                                              ,vector-sym))))
+                 (copy-to-foreign-vector ,vector-sym ,ptr-var)
+                 (unwind-protect
+                      (,body-fn ,ptr-var)
+                   (copy-from-foreign-vector ,vector-sym ,ptr-var)))))))))
 
 ;;;# Dereferencing
 
