@@ -201,16 +201,11 @@ WITH-POINTER-TO-VECTOR-DATA."
         collect (convert-foreign-type type)
         if arg collect arg))
 
-(defun convert-external-name (name)
-  "Add an underscore to NAME if necessary for the ABI."
-  #+darwin (concatenate 'string "_" name)
-  #-darwin name)
-
 (defmacro %foreign-funcall (function-name args &key library convention)
   "Perform a foreign function call, document it more later."
   (declare (ignore library convention))
   `(external-call
-    ,(convert-external-name function-name)
+    ,function-name
     ,@(convert-foreign-funcall-types args)))
 
 (defmacro %foreign-funcall-pointer (ptr args &key convention)
@@ -274,7 +269,7 @@ WITH-POINTER-TO-VECTOR-DATA."
 (defun %foreign-symbol-pointer (name library)
   "Returns a pointer to a foreign symbol NAME."
   (declare (ignore library))
-  (foreign-symbol-address (convert-external-name name)))
+  (foreign-symbol-address name))
 
 (defmacro %foreign-funcall-varargs (name fixed-args varargs
                                     &rest args &key convention library)

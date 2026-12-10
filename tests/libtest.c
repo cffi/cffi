@@ -121,6 +121,26 @@ DLLEXPORT double double_max = DBL_MAX;
 DLLEXPORT double double_min = DBL_MIN;
 
 /*
+ * Symbols whose names differ only by a leading underscore.  A lookup
+ * must find the one named, never its twin.
+ */
+
+DLLEXPORT
+int underscore_twin(void)
+{
+    return 1;
+}
+
+DLLEXPORT
+int _underscore_twin(void)
+{
+    return 2;
+}
+
+DLLEXPORT int underscore_twin_var = 1;
+DLLEXPORT int _underscore_twin_var = 2;
+
+/*
  * Callbacks
  */
 
