@@ -266,6 +266,10 @@ generated and the text of the file."
     (ffi-call "c2ffi_apply" (cffi:callback multiply) 6 7)
   42)
 
+;;; See FUNCALL.VARARGS.NOSTDLIB in the main test suite.
+#+(and allegro darwin arm64)
+(pushnew 'functions.variadic rtest::*expected-failures*)
+
 (deftest functions.variadic
     ;; DEFCFUN makes a macro of a variadic function.
     (eval `(,(ffi "c2ffi_sum_ints") 3 :int 1 :int 2 :int 3))

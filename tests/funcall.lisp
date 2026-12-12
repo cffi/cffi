@@ -109,6 +109,15 @@
 
 ;;;# Calling Varargs Functions
 
+;;; Apple's arm64 ABI passes every variadic argument on the stack, in an
+;;; 8-byte slot of its own.  Allegro has no notion of a variadic call and
+;;; passes them as fixed arguments, in whatever registers are left.
+#+(and allegro darwin arm64)
+(dolist (test '(funcall.varargs.nostdlib funcall.varargs.char
+                funcall.varargs.int funcall.varargs.long funcall.varargs.ints
+                funcall.varargs.double funcall.varargs.string))
+  (pushnew test rtest::*expected-failures*))
+
 (deftest funcall.varargs.nostdlib
     (foreign-funcall-varargs
      "sum_double_arbitrary" (:int 26)

@@ -393,7 +393,9 @@
        (values (floor a108)) a109 a110 a111 a112 a113 a114 a115 a116 a117 a118
        a119 a120 a121 (values (floor a122)) a123 a124 a125 a126 a127))
 
-  #+(or openmcl cmucl)
+  ;; Allegro's callbacks read the arguments on the stack from 8-byte
+  ;; slots, which Apple's arm64 ABI packs at their natural size.
+  #+(or openmcl cmucl (and allegro darwin arm64))
   (push 'callbacks.bff.2 rtest::*expected-failures*)
 
   (deftest callbacks.bff.2
@@ -474,14 +476,16 @@
 
 (defcfun "call_float26" :float (f :pointer))
 
-#+(and darwin (or lispworks openmcl cmucl))
+;;; Allegro on arm64 reads the floats on the stack from 8-byte slots, as
+;;; in CALLBACKS.BFF.2.
+#+(and darwin (or lispworks openmcl cmucl (and allegro arm64)))
 (pushnew 'callbacks.float26 regression-test::*expected-failures*)
 
 (deftest callbacks.float26
     (call-float26 (callback float26))
   130.0)
 
-#+(and darwin (or lispworks openmcl cmucl))
+#+(and darwin (or lispworks openmcl cmucl (and allegro arm64)))
 (pushnew 'callbacks.float26.funcall regression-test::*expected-failures*)
 
 #-cffi-sys::no-foreign-funcall

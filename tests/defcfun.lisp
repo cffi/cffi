@@ -264,6 +264,14 @@
 
 ;;;# Calling varargs functions
 
+;;; See the FUNCALL.VARARGS tests.
+#+(and allegro darwin arm64)
+(dolist (test '(defcfun.varargs.nostdlib defcfun.varargs.char
+                defcfun.varargs.short defcfun.varargs.int defcfun.varargs.long
+                defcfun.varargs.float defcfun.varargs.double
+                defcfun.varargs.string))
+  (pushnew test rtest::*expected-failures*))
+
 (defcfun "sum_double_arbitrary" :double (n :int) &rest)
 
 (deftest defcfun.varargs.nostdlib
@@ -338,6 +346,12 @@
 ;;;       (arg-types (n-random-types-no-ll 127)))
 ;;;   (c-function rettype arg-types)
 ;;;   (gen-function-test rettype arg-types))
+
+;;; Apple's arm64 ABI packs arguments on the stack at their natural size;
+;;; Allegro gives each integer among them an 8-byte slot.
+#+(and allegro darwin arm64)
+(dolist (test '(defcfun.bff.1 defcfun.bff.2))
+  (pushnew test rtest::*expected-failures*))
 
 #+(and (not ecl)
        #.(cl:if (cl:>= cl:lambda-parameters-limit 127) '(:and) '(:or)))
