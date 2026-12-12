@@ -254,7 +254,7 @@ supplied, it will be bound to SIZE during BODY."
 ;;; HACK for now: keep track of all the pointers to malloc()'d memory
 ;;; hashed by the shareable byte vectors we allocate.
 (defvar *static-vector-pointer*
-  (make-hash-table :weakness :value))
+  (make-hash-table :weakness :key))
 
 ;;; available in abcl-1.7.0
 ;;; presence of :nio-buffer keyword to CL:MAKE-ARRAY

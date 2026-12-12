@@ -179,6 +179,17 @@
               (mem-aref pointer :uint16 1))))
   (t 40000 300))
 
+;;; ABCL: a vector whose heap pointer was dropped is still passed
+;;; without a copy after a GC.
+#+(and abcl nio)
+(deftest shareable-vector.abcl.no-copy.gc
+    (let ((vector (cffi-sys::make-shareable-byte-vector 4)))
+      (ext:gc)
+      (cffi::with-pointer-to-vector-data (pointer vector)
+        (setf (mem-aref pointer :uint8 0) 200)
+        (aref vector 0)))
+  200)
+
 ;;; ABCL copies in and out: other element types are an error.
 #+abcl
 (deftest shareable-vector.abcl.element-type
