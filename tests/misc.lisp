@@ -135,6 +135,60 @@
           (return vector))))
   #(120 112 116 111 0))
 
+#+clisp
+(mapc (lambda (x) (pushnew x rtest::*expected-failures*))
+      '(shareable-vector.uint16 shareable-vector.uint32))
+
+(deftest shareable-vector.uint8
+    (let ((vector (make-array 3 :element-type '(unsigned-byte 8)
+                                :initial-contents '(1 2 200))))
+      (list (cffi::with-pointer-to-vector-data (pointer vector)
+              (prog1 (mem-aref pointer :uint8 2)
+                (setf (mem-aref pointer :uint8 0) 255)))
+            vector))
+  (200 #(255 2 200)))
+
+(deftest shareable-vector.uint16
+    (let ((vector (make-array 3 :element-type '(unsigned-byte 16)
+                                :initial-contents '(1 2 40000))))
+      (list (cffi::with-pointer-to-vector-data (pointer vector)
+              (prog1 (mem-aref pointer :uint16 2)
+                (setf (mem-aref pointer :uint16 0) 300)))
+            vector))
+  (40000 #(300 2 40000)))
+
+(deftest shareable-vector.uint32
+    (let ((vector (make-array 3 :element-type '(unsigned-byte 32)
+                                :initial-contents '(1 2 3000000000))))
+      (list (cffi::with-pointer-to-vector-data (pointer vector)
+              (prog1 (mem-aref pointer :uint32 2)
+                (setf (mem-aref pointer :uint32 0) 70000)))
+            vector))
+  (3000000000 #(70000 2 3000000000)))
+
+;;; ABCL: vectors from MAKE-SHAREABLE-VECTOR are passed without a copy.
+#+(and abcl nio)
+(deftest shareable-vector.abcl.no-copy
+    (multiple-value-bind (vector heap-pointer)
+        (cffi-sys::make-shareable-vector 2 :element-type '(unsigned-byte 16))
+      (setf (aref vector 1) 300)
+      (cffi::with-pointer-to-vector-data (pointer vector)
+        (setf (mem-aref pointer :uint16 0) 40000)
+        (list (pointer-eq pointer heap-pointer)
+              (aref vector 0)
+              (mem-aref pointer :uint16 1))))
+  (t 40000 300))
+
+;;; ABCL copies in and out: other element types are an error.
+#+abcl
+(deftest shareable-vector.abcl.element-type
+    (handler-case
+        (cffi::with-pointer-to-vector-data (pointer (vector 1 2 3))
+          (declare (ignore pointer))
+          'no-error)
+      (type-error () 'type-error))
+  type-error)
+
 ;;; Inline foreign-type-size
 
 (deftest foreign-type-size.inline.int
