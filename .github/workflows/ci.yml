@@ -171,6 +171,14 @@ jobs:
           key: roswell-${{ runner.os }}-${{ runner.arch }}-${{ matrix.lisp }}-${{ steps.cache-key.outputs.month }}
           restore-keys: roswell-${{ runner.os }}-${{ runner.arch }}-${{ matrix.lisp }}-
 
+      # `ros install` runs even when the cache already holds Allegro, and
+      # on macOS Roswell copies the new one over the old, which fails on
+      # its read-only files.  Drop this once Roswell deletes the old one
+      # first, as it does on Linux.
+      - name: Remove the cached Allegro
+        if: runner.os == 'macOS' && matrix.lisp == 'allegro'
+        run: rm -rf ~/.roswell/impls/*/darwin/allegro
+
       # The flakiest part of the build: `ros use` fails outright if a
       # restored cache doesn't hold the version Roswell now resolves to,
       # and the version listings it fetches are not always reachable.
@@ -191,6 +199,11 @@ jobs:
         env:
           LISP: ${{ matrix.ccl_arm64 && 'sbcl-bin' || matrix.lisp }}
         run: |
+          # Roswell leaves Allegro's disk image mounted when it fails to
+          # copy from it, and then cannot mount it again.
+          if [ -d /Volumes/AllegroCL64express ]; then
+            hdiutil detach -force /Volumes/AllegroCL64express
+          fi
           rm -rf ~/.roswell
           curl -fsSL https://raw.githubusercontent.com/roswell/roswell/master/scripts/install-for-ci.sh | sh
 
