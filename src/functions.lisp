@@ -102,11 +102,11 @@
 
 (defvar *foreign-structures-by-value*
   (lambda (&rest args)
-    (declare (ignore args))
     (restart-case
-        (error "Unable to call structures by value without cffi-libffi loaded.")
-      (load-cffi-libffi () :report "Load cffi-libffi."
-        (asdf:operate 'asdf:load-op 'cffi-libffi))))
+        (error "Unable to call structures by value without cffi-fsbv loaded.")
+      (load-cffi-fsbv () :report "Load cffi-fsbv."
+        (asdf:operate 'asdf:load-op 'cffi-fsbv)
+        (apply *foreign-structures-by-value* args))))
   "A function that produces a form suitable for calling structures by value.")
 
 (defun foreign-funcall-form (thing options args pointerp)

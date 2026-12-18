@@ -151,3 +151,6 @@
 
 (%sync-miser-fsbv)
 (pushnew '%sync-miser-fsbv miser-sys:*init-hooks*)
+
+;; DEPRECATED: Retained for compatibility with cffi-libffi callers.
+(defctype :sizet :size)
