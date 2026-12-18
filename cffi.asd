@@ -74,8 +74,7 @@
      (:file "structures")
      (:file "functions")
      (:file "foreign-vars")
-     (:file "features")
-     (:file "cffi-miser-fsbv" :if-feature (:and :miser :miser-ffi-full))))))
+     (:file "features")))))
 
 ;; when you get CFFI from git, its defsystem doesn't have a version,
 ;; so we assume it satisfies any version requirements whatsoever.

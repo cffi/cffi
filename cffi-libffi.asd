@@ -1,6 +1,6 @@
 ;;;; -*- Mode: lisp; indent-tabs-mode: nil -*-
 ;;;
-;;; cffi-libffi.asd --- Foreign Structures By Value
+;;; cffi-libffi.asd --- Compatibility alias for cffi-fsbv
 ;;;
 ;;; Copyright (C) 2011 Liam M. Healy
 ;;;
@@ -25,24 +25,12 @@
 ;;; DEALINGS IN THE SOFTWARE.
 ;;;
 
-(in-package :asdf)
-
-(eval-when (:compile-toplevel :execute)
-  (asdf:oos 'asdf:load-op :cffi-grovel)
-  (asdf:oos 'asdf:load-op :trivial-features))
-
-(defsystem cffi-libffi
-  :description "Foreign structures by value"
+(defsystem "cffi-libffi"
+  :description "Compatibility system for foreign structures by value; migrate to cffi-fsbv."
+  :long-description "Compatibility alias that unconditionally loads cffi-fsbv.
+This system is retained for backwards compatibility with existing ASDF
+definitions; users should migrate their dependencies to cffi-fsbv."
   :author "Liam Healy <lhealy@common-lisp.net>"
-  :maintainer "Liam Healy <lhealy@common-lisp.net>"
-  :defsystem-depends-on (#:trivial-features #:cffi-grovel)
-  :components
-  ((:module libffi
-    :serial t
-    :components
-    ((:file "libffi")
-     (cffi-grovel:grovel-file "libffi-types")
-     (:file "libffi-functions")
-     (:file "type-descriptors")
-     (:file "funcall"))))
-  :depends-on (#:cffi #:cffi-grovel #:trivial-features))
+  :maintainer "Luis Oliveira <loliveira@common-lisp.net>"
+  :licence "MIT"
+  :depends-on ("cffi-fsbv"))
