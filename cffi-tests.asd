@@ -54,7 +54,7 @@
   :description "Unit tests for CFFI."
   ;; bordeaux-threads is only wanted by LOAD-CORE-FOUNDATION, which only
   ;; runs on Darwin -- and it refuses to load on CLISP at all.
-  :depends-on ("uiop" "cffi-grovel" "cffi-libffi" #+darwin "bordeaux-threads"
+  :depends-on ("uiop" "cffi-grovel" "cffi-fsbv" #+darwin "bordeaux-threads"
                #-ecl "rt" #+ecl (:require "rt"))
   :components
   ((:module "tests"
