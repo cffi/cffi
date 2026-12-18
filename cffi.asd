@@ -28,7 +28,7 @@
 
 (in-package :asdf)
 
-#-(or openmcl mcl sbcl cmucl scl clisp lispworks ecl allegro cormanlisp abcl mkcl clasp cl-amiga)
+#-(or openmcl mcl sbcl cmucl scl clisp lispworks ecl allegro cormanlisp abcl mkcl clasp cl-amiga miser)
 (error "Sorry, this Lisp is not yet supported.  Patches welcome!")
 
 (defsystem "cffi"
@@ -38,6 +38,7 @@
   :licence "MIT"
   :defsystem-depends-on (:trivial-features)
   :depends-on ((:feature :darwin :uiop)
+               (:feature :miser "miser-ffi")
                :alexandria
                :babel)
   :in-order-to ((test-op (load-op :cffi-tests)))
@@ -62,6 +63,7 @@
      (:file "cffi-mkcl" :if-feature :mkcl)
      (:file "cffi-clasp" :if-feature :clasp)
      (:file "cffi-clamiga" :if-feature :cl-amiga)
+     (:file "cffi-miser" :if-feature :miser)
      (:file "utils")
      (:file "darwin-frameworks" :if-feature :darwin)
      (:file "libraries")
@@ -72,7 +74,8 @@
      (:file "structures")
      (:file "functions")
      (:file "foreign-vars")
-     (:file "features")))))
+     (:file "features")
+     (:file "cffi-miser-fsbv" :if-feature (:and :miser :miser-ffi-full))))))
 
 ;; when you get CFFI from git, its defsystem doesn't have a version,
 ;; so we assume it satisfies any version requirements whatsoever.
