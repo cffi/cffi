@@ -380,7 +380,7 @@ dependencies.
 @cffi{} supports various free and commercial Lisp implementations:
 @acronym{ABCL}, Allegro CL, Clasp, @sc{clisp}, Clozure CL,
 @acronym{CMUCL}, Corman CL, @acronym{ECL}, @acronym{GCL}, LispWorks,
-@acronym{MCL}, @acronym{SBCL} and the Scieneer CL.
+@acronym{MCL}, Miser, @acronym{SBCL} and the Scieneer CL.
 
 In general, you should work with the latest versions of each
 implementation since those will usually be tested against recent
@@ -444,6 +444,21 @@ Does not completely support the @code{:long-long} type natively in
 @item
 Unicode support is limited to the Basic Multilingual Plane (16-bit
 code points).
+@end itemize
+
+@subheading Miser
+
+@itemize
+@item
+When @code{:miser-ffi-libraries} is not present in @code{*features*}
+(e.g., static builds), @code{load-foreign-library} is not supported.
+@item
+When @code{:miser-ffi-full} is not present in @code{*features*},
+callbacks, variadic calls, @code{:float}, calls with more than six
+arguments, and native struct-by-value calls are not supported.
+@item
+Native struct-by-value support does not support passing or returning
+unions by value.
 @end itemize
 
 @subheading @acronym{SBCL}
@@ -2290,10 +2305,10 @@ interfacing returns an opaque pointer that needs only be passed to
 other C library functions, by all means just use @code{:pointer} or a
 type-safe definition munged together with @code{defctype} and type
 translation.  To pass or return a structure by value to a function, load
-the cffi-libffi system and specify the structure as @code{(:struct
-@var{structure-name})}.  To pass or return the pointer, you can use
-either @code{:pointer} or @code{(:pointer (:struct
-@var{structure-name}))}.
+the @code{cffi-fsbv} (Foreign Structures By Value) system and specify
+the structure as @code{(:struct @var{structure-name})}.  To pass or
+return the pointer, you can use either @code{:pointer} or
+@code{(:pointer (:struct @var{structure-name}))}.
 
 @subheading Optimizing translate-into-foreign-memory
 
@@ -5393,12 +5408,13 @@ function and will only work for Lisps that support
 @code{foreign-funcall.}
 
 If a foreign structure is to be passed or returned by value (that is,
-the type is of the form @code{(:struct ...)}), then the cffi-libffi system
-must be loaded, which in turn depends on
-@uref{http://sourceware.org/libffi/,libffi}, including the header files.
-Failure to load that system will result in an error.
-Variadic functions cannot at present accept or return structures by
-value.
+the type is of the form @code{(:struct ...)}), then the @code{cffi-fsbv}
+system must be loaded (the older @code{cffi-libffi} system is retained
+as a deprecated compatibility alias).  On implementations without native
+support, this depends on @uref{https://sourceware.org/libffi/,libffi},
+including the header files.  Failure to load that system will result in
+an error.  Variadic functions cannot at present accept or return
+structures by value.
 
 @subheading Examples
 
@@ -5490,12 +5506,13 @@ The @code{foreign-funcall} macro is the main primitive for calling
 foreign functions.
 
 If a foreign structure is to be passed or returned by value (that is,
-the type is of the form @code{(:struct ...)}), then the cffi-libffi system
-must be loaded, which in turn depends on
-@uref{http://sourceware.org/libffi/,libffi}, including the header files.
-Failure to load that system will result in an error.
-Variadic functions cannot at present accept or return structures by
-value.
+the type is of the form @code{(:struct ...)}), then the @code{cffi-fsbv}
+system must be loaded (the older @code{cffi-libffi} system is retained
+as a deprecated compatibility alias).  On implementations without native
+support, this depends on @uref{https://sourceware.org/libffi/,libffi},
+including the header files.  Failure to load that system will result in
+an error.  Variadic functions cannot at present accept or return
+structures by value.
 
 @emph{Note: The return value of foreign-funcall on functions with a
 :void return type is still undefined.}
@@ -7481,7 +7498,7 @@ writing, those whose value is a string.
 @item
 Inline functions are left out, as there is nothing in the library to
 call.  Functions that take or return structures by value are generated,
-and need @code{cffi-libffi} (@pxref{Foreign Structure Types}) to be
+and need @code{cffi-fsbv} (@pxref{Foreign Structure Types}) to be
 called.
 
 @item
