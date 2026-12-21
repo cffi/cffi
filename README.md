@@ -22,8 +22,11 @@ for defining foreign functions, structures, typedefs, enumerated
 types, etc. It is implemented in portable ANSI CL making use of the
 low-level operators exported by CFFI-SYS.
 
-The CFFI-LIBFFI subsystem loads support for passing structs by
-value. It requires [libffi](https://sourceware.org/libffi/) for that.
+The CFFI-FSBV (Foreign Structures By Value) subsystem loads support
+for passing and returning structs by value. Implementations without
+native support fall back to CFFI-FSBV-LIBFFI, which requires
+[libffi](https://sourceware.org/libffi/). CFFI-LIBFFI is kept as a
+deprecated compatibility alias for CFFI-FSBV.
 
 The CFFI/C2FFI subsystem generates CFFI bindings from C header files,
 using [c2ffi](https://github.com/rpav/c2ffi).
