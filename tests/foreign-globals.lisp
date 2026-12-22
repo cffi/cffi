@@ -281,6 +281,25 @@
       (values *ns-var1* *ns-var2*)
     t nil))
 
+;;;# Canary
+
+;;; The canary is already in the process, so the library is never opened
+;;; and has no handle.  Lookups through it should still work.
+(define-foreign-library (libcanary :canary "abs")
+  (t "cffi-no-such-library"))
+
+(deftest foreign-globals.canary.1
+    (progn
+      (load-foreign-library 'libcanary)
+      (not (null (foreign-symbol-pointer "abs" :library 'libcanary))))
+  t)
+
+(deftest foreign-globals.canary.2
+    (progn
+      (load-foreign-library 'libcanary)
+      (foreign-funcall ("abs" :library libcanary) :int -42 :int))
+  42)
+
 ;;;# Read-only
 
 (defcvar ("var_char" *var-char-ro* :read-only t) :char
