@@ -234,8 +234,11 @@ takes care of converting the calling convention names."
 (defun library-handle-form (name)
   (flet ((find-cffi-symbol (symbol)
            (find-symbol (symbol-name symbol) '#:cffi)))
-    `(,(find-cffi-symbol '#:foreign-library-handle)
-       (,(find-cffi-symbol '#:get-foreign-library) ',name))))
+    ;; There's no handle when the library was never opened, e.g. because
+    ;; its canary was found.
+    `(or (,(find-cffi-symbol '#:foreign-library-handle)
+          (,(find-cffi-symbol '#:get-foreign-library) ',name))
+         :default)))
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
   ;; version 2.40 (CVS 2006-09-03, to be more precise) added a
@@ -393,6 +396,6 @@ the function call."
   (prog1 (ignore-errors
            (ffi:foreign-address
             #+#.(cffi-sys::post-2.45-ffi-interface-p)
-            (ffi::find-foreign-variable name nil library nil nil)
+            (ffi::find-foreign-variable name nil (or library :default) nil nil)
             #-#.(cffi-sys::post-2.45-ffi-interface-p)
-            (ffi::foreign-library-variable name library nil nil)))))
+            (ffi::foreign-library-variable name (or library :default) nil nil)))))
