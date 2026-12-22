@@ -434,11 +434,13 @@ WITH-POINTER-TO-VECTOR-DATA."
 (let ((get-symbol-address-jmethod (private-jmethod "com.sun.jna.NativeLibrary" "getSymbolAddress")))
   (defun %foreign-symbol-pointer (name library)
     "Returns a pointer to a foreign symbol NAME."
+    ;; LIBRARY is NIL when the library has no handle, e.g. because its
+    ;; canary was found and it was never opened.
     (flet ((find-it (library)
              (ignore-errors
                (make-pointer
                 (jcall-raw get-symbol-address-jmethod library name)))))
-      (if (eq library :default)
+      (if (member library '(nil :default))
           (or (find-it
                (jstatic "getProcess" "com.sun.jna.NativeLibrary"))
               ;; The above should find it, but I'm not exactly sure, so
@@ -450,23 +452,25 @@ WITH-POINTER-TO-VECTOR-DATA."
 ;;;# Calling Foreign Functions
 
 (defun find-foreign-function (name library)
-  (flet ((find-it (library)
-           (ignore-errors
-            (jcall-raw (jmethod "com.sun.jna.NativeLibrary" "getFunction"
-                                "java.lang.String")
-                   library name))))
-    (or (if (eq library :default)
-            (or (find-it
-                 (jstatic "getProcess" "com.sun.jna.NativeLibrary"))
-                ;; The above should find it, but I'm not exactly sure, so
-                ;; let's still do it manually just in case.
-                (loop for lib being the hash-values of *loaded-libraries*
-                        thereis (find-it lib)))
-            (find-it (or (gethash library *loaded-libraries*)
-                         (error "Foreign library ~S is not loaded" library))))
-        (error "Undefined foreign function ~S~@[ in library ~S~]"
-               name
-               (if (eq library :default) nil library)))))
+  (let ((handle (gethash library *loaded-libraries*)))
+    (flet ((find-it (library)
+             (ignore-errors
+              (jcall-raw (jmethod "com.sun.jna.NativeLibrary" "getFunction"
+                                  "java.lang.String")
+                     library name))))
+      (or (if handle
+              (find-it handle)
+              ;; Either :DEFAULT or a library that was never opened, e.g.
+              ;; because its canary was found.
+              (or (find-it
+                   (jstatic "getProcess" "com.sun.jna.NativeLibrary"))
+                  ;; The above should find it, but I'm not exactly sure, so
+                  ;; let's still do it manually just in case.
+                  (loop for lib being the hash-values of *loaded-libraries*
+                          thereis (find-it lib))))
+          (error "Undefined foreign function ~S~@[ in library ~S~]"
+                 name
+                 (if (eq library :default) nil library))))))
 
 (defun convert-calling-convention (convention)
   (ecase convention
