@@ -229,22 +229,30 @@ CFFI treats :CHAR as signed 8-bit on all platforms."
   (multiple-value-bind (types forms rettype) (%parse-funcall-args args)
     `(%invoke ,ptr ',rettype ',types nil (vector ,@forms))))
 
+(defun %variadic-fixed-count (fixed-args varargs)
+  "Return the number of fixed arguments to pass to %INVOKE. VARARGS ends with
+the return type."
+  (cond ((plusp (length fixed-args)) (floor (length fixed-args) 2))
+        ((rest varargs)
+         (error "Variadic calls without fixed arguments are not supported on Miser."))
+        (t nil)))
+
 (defmacro %foreign-funcall-varargs (name fixed-args varargs &key (library ':default) convention)
   (declare (ignore convention))
-  (let ((fixed-count (floor (length fixed-args) 2)))
+  (let ((fixed-count (%variadic-fixed-count fixed-args varargs)))
     (multiple-value-bind (types forms rettype)
         (%parse-funcall-args (append fixed-args varargs))
       `(%invoke (%resolve-function ',name ',library) ',rettype ',types
-                ,(when (> fixed-count 0) fixed-count)
+                ,fixed-count
                 (vector ,@forms)))))
 
 (defmacro %foreign-funcall-pointer-varargs (pointer fixed-args varargs &key convention)
   (declare (ignore convention))
-  (let ((fixed-count (floor (length fixed-args) 2)))
+  (let ((fixed-count (%variadic-fixed-count fixed-args varargs)))
     (multiple-value-bind (types forms rettype)
         (%parse-funcall-args (append fixed-args varargs))
       `(%invoke ,pointer ',rettype ',types
-                ,(when (> fixed-count 0) fixed-count)
+                ,fixed-count
                 (vector ,@forms)))))
 
 ;;;# Callbacks
