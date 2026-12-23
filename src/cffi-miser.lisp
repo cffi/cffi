@@ -90,14 +90,14 @@
   "Bind VAR to SIZE bytes of foreign memory during BODY.  The pointer
 in VAR is invalid beyond the dynamic extent of BODY.  If SIZE-VAR is
 supplied, it will be bound to SIZE during BODY."
-  (let ((size-var (or size-var (gensym "SIZE")))
+  (let ((size-tmp (gensym "SIZE"))
         (ptr (gensym "PTR")))
-    `(let* ((,size-var ,size)
-            (,ptr (%foreign-alloc ,size-var))
-            (,var ,ptr))
-       (declare (ignorable ,size-var))
+    `(let* ((,size-tmp ,size)
+            (,ptr (%foreign-alloc ,size-tmp)))
        (unwind-protect
-            (progn ,@body)
+            (let ((,var ,ptr)
+                  ,@(when size-var `((,size-var ,size-tmp))))
+              ,@body)
          (foreign-free ,ptr)))))
 
 ;;;# Shareable Vectors
