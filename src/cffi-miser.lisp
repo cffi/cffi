@@ -173,7 +173,7 @@ CFFI treats :CHAR as signed 8-bit on all platforms."
 
 (defun %foreign-symbol-pointer (name library)
   "Return a pointer to the foreign symbol NAME in LIBRARY, or NIL."
-  (cond ((eq library ':default)
+  (cond ((or (null library) (eq library ':default))
          (miser-ffi:foreign-symbol-pointer name))
         ((and library (miser-ffi:foreign-library-p library))
          (and (miser-ffi:foreign-library-open-p library)
