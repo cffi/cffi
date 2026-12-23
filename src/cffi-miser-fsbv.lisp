@@ -46,7 +46,7 @@
           (simple-foreign-type-error (name type) ':struct
                                      "Cannot pass ~S by value: slot ~S at offset ~D (expected ~D)."
                                      (unparse-type type) (slot-name slot) offset aligned))
-        (push (%miser-fsbv-type slot-parsed count) fields)
+        (push (%miser-fsbv-type slot-parsed count t) fields)
         (setq pos (+ offset (* field-size count)))))
     (let* ((natural-size (adjust-for-alignment type pos ':normal t))
            (total-size (foreign-type-size type))
@@ -58,20 +58,35 @@
                                    (unparse-type type) total-size natural-size))
       descriptor)))
 
-(defun %miser-fsbv-type (type &optional (count 1))
+(defun %miser-fsbv-builtin-type (type in-struct-p)
+  "Convert a built-in CFFI type to a MISER-FFI type keyword.
+Inside structs, lower :LONG and :UNSIGNED-LONG to fixed-width types so the
+descriptor size always matches the layout frozen at macroexpansion time."
+  (let ((keyword (type-keyword type)))
+    (cond ((not in-struct-p)
+           (cffi-sys::%miser-type keyword))
+          ((eq keyword ':long)
+           (if (= (foreign-type-size type) 8) ':int64 ':int32))
+          ((eq keyword ':unsigned-long)
+           (if (= (foreign-type-size type) 8) ':uint64 ':uint32))
+          (t
+           (cffi-sys::%miser-type keyword)))))
+
+(defun %miser-fsbv-type (type &optional (count 1) in-struct-p)
   "Convert a parsed CFFI foreign type into a MISER-FFI type descriptor."
   (typecase type
     ;; Arrays decay to pointers in function signatures, but are inline in
     ;; structures. Combine the dimensions with any :COUNT on the slot.
     (foreign-array-type
      (%miser-fsbv-type (parse-type (element-type type))
-                       (* count (reduce #'* (dimensions type)))))
+                       (* count (reduce #'* (dimensions type)))
+                       in-struct-p))
     (foreign-type-alias
-     (%miser-fsbv-type (actual-type type) count))
+     (%miser-fsbv-type (actual-type type) count in-struct-p))
     (t
      (let ((element (etypecase type
                       (foreign-pointer-type ':pointer)
-                      (foreign-built-in-type (cffi-sys::%miser-type (type-keyword type)))
+                      (foreign-built-in-type (%miser-fsbv-builtin-type type in-struct-p))
                       (foreign-union-type
                        (simple-foreign-type-error (name type) ':union
                                                   "Passing or returning union ~S by value is not supported."

@@ -454,8 +454,12 @@ When @code{:miser-ffi-libraries} is not present in @code{*features*}
 (e.g., static builds), @code{load-foreign-library} is not supported.
 @item
 When @code{:miser-ffi-full} is not present in @code{*features*},
-callbacks, variadic calls, @code{:float}, calls with more than six
-arguments, and native struct-by-value calls are not supported.
+callbacks, variadic calls, @code{:float} calls, calls with more than
+six integer/pointer arguments (or more than four arguments when any
+argument is @code{:double}), and native struct-by-value calls are not
+supported.
+@item
+Callbacks may only be invoked on a thread inside an active foreign call.
 @item
 Native struct-by-value support does not support passing or returning
 unions by value.
