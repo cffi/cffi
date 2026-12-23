@@ -81,7 +81,8 @@
 
 (defun foreign-funcall-form/fsbv-with-libffi (function function-arguments symbols types
                                               return-type argument-types
-                                              &optional pointerp (abi :default-abi))
+                                              &optional pointerp (library :default)
+                                                (abi :default-abi))
   "A body of foreign-funcall calling the libffi function #'call (ffi_call)."
   (let ((argument-count (length argument-types)))
     `(with-foreign-objects ((argument-values :pointer ,argument-count)
@@ -114,7 +115,8 @@
               (libffi/call libffi-cif
                            ,(if pointerp
                                 function
-                                `(foreign-symbol-pointer ,function))
+                                `(foreign-symbol-pointer
+                                  ,function :library ',library))
                            ,(if (eql return-type :void) '(null-pointer) 'result)
                            argument-values)
               ,(if (eql return-type :void)

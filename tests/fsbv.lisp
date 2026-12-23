@@ -91,6 +91,19 @@
 (defcfun "zork" :void
   (p (:struct struct-with-array)))
 
+;;; Same function name in two libraries
+
+#-cffi-sys::flat-namespace
+(progn
+  (defcfun ("ns_sumpair" ns-sumpair1 :library libfsbv) :int
+    (p (:struct struct-pair)))
+  (defcfun ("ns_sumpair" ns-sumpair2 :library libtest2) :int
+    (p (:struct struct-pair)))
+
+  (deftest fsbv.namespace.1
+      (values (ns-sumpair1 '(5 . 3)) (ns-sumpair2 '(5 . 3)))
+    8 2))
+
 ;;; Typedef fsbv test
 
 (defcfun ("sumpair" sumpair2) :int

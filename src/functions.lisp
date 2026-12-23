@@ -123,7 +123,8 @@
                    types
                    rettype
                    ctypes
-                   pointerp)
+                   pointerp
+                   (getf options :library :default))
           (translate-objects
            syms fargs types rettype
            `(,(if pointerp '%foreign-funcall-pointer '%foreign-funcall)

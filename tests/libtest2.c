@@ -46,5 +46,20 @@ DLLEXPORT int ns_function()
 
 DLLEXPORT int ns_var = 0;
 
+/*
+ * FSBV.NAMESPACE.1
+ */
+
+struct struct_pair {
+    int a;
+    int b;
+};
+
+/* libfsbv has one too, which returns the sum. */
+DLLEXPORT int ns_sumpair(struct struct_pair sp)
+{
+    return sp.a - sp.b;
+}
+
 /* vim: ts=4 et
 */

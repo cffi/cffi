@@ -167,6 +167,13 @@ struct struct_pair stringlenpair (char *string, struct struct_pair dp)
   return ret;
 }
 
+/* libtest2 has one too, which returns the difference. */
+DLLEXPORT
+int ns_sumpair (struct struct_pair sp)
+{
+  return sp.a + sp.b;
+}
+
 struct bitfield_struct {
   unsigned int b;
 };
