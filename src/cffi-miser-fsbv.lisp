@@ -101,8 +101,9 @@
                       (,body-fn ,var))))))))))
 
 (defun %foreign-funcall-form/miser-fsbv (function function-arguments symbols types
-                                         return-type argument-types &optional pointerp)
-  (let* ((fn (if pointerp function `(cffi-sys::%resolve-function ',function ':default)))
+                                         return-type argument-types
+                                         &optional pointerp (library ':default))
+  (let* ((fn (if pointerp function `(cffi-sys::%resolve-function ',function ',library)))
          (ret (canonicalize-foreign-type return-type))
          (ret-desc (%miser-fsbv-type (parse-type ret)))
          (arg-descs (mapcar (lambda (type) (%miser-fsbv-type (parse-type type)))
