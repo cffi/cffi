@@ -1067,11 +1067,14 @@ The buffer has dynamic extent and may be stack allocated."
                 :unsigned-long-long)))
 
 ;;; Pretty safe bets.
-(defctype :size #+64-bit :uint64 #+32-bit :uint32)
-(defctype :ssize #+64-bit :int64 #+32-bit :int32)
+;; These go by the size of a pointer and not by :64-BIT, since that can
+;; describe the Lisp's own words: Miser has it on 32-bit platforms too.
+(defctype :size :uintptr)
+(defctype :ssize :intptr)
 (defctype :ptrdiff :ssize)
 ;; off_t is 64 bits wide on the BSDs and on 64-bit unices, but on Windows
 ;; it stays the 32-bit long it has always been, even in a 64-bit build,
 ;; unless the C side asks for _FILE_OFFSET_BITS=64.
-(defctype :offset #+(or (and 64-bit (not windows)) bsd) :int64
-                  #-(or (and 64-bit (not windows)) bsd) :int32)
+(defctype :offset #+bsd :int64
+                  #+(and windows (not bsd)) :int32
+                  #-(or windows bsd) :intptr)
