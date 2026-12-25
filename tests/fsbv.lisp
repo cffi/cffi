@@ -50,7 +50,7 @@
   3)
 
 ;;; See lp#1528719
-(deftest (fsbv.wfo :expected-to-fail t)
+(deftest (fsbv.wfo :expected-to-fail #-egcl t #+egcl nil)
     (with-foreign-object (arg '(:struct struct-pair))
       (convert-into-foreign-memory '(40 . 2) '(:struct struct-pair) arg)
       (sumpair arg))
@@ -62,11 +62,11 @@
   (2 . 4))
 
 ;;; return struct by value
-(deftest (fsbv.makepair.1 :expected-to-fail t)
+(deftest (fsbv.makepair.1 :expected-to-fail #-egcl t #+egcl nil)
     (makepair nil)
   (-127 . 43))
 
-(deftest (fsbv.makepair.2 :expected-to-fail t)
+(deftest (fsbv.makepair.2 :expected-to-fail #-egcl t #+egcl nil)
     (makepair t)
   (-127 . 42))
 
@@ -210,3 +210,65 @@
 (deftest (fsbv.return-value-typedef)
     (sumpair-with-typedef '(40 . 2))
   42)
+
+;;; The argument buffers for these calls are indirect. The scalar
+;;; result must be dereferenced before running its translator.
+(defcenum fsbv-answer (:answer 42))
+
+;; The libffi backend still passes the result buffer to translators.
+(deftest (fsbv.return-enum :expected-to-fail #+(or egcl (and miser miser-ffi-full)) nil
+                                            #-(or egcl (and miser miser-ffi-full)) t)
+    (foreign-funcall "sumpair" (:struct struct-pair) '(40 . 2) fsbv-answer)
+  :answer)
+
+#+(or egcl (and miser miser-ffi-full))
+(deftest fsbv.return-string
+    (foreign-funcall "pair_label" (:struct struct-pair) '(42 . 42) :string)
+  "equal")
+
+;;; Force both calls to expand after the corresponding definition. Both
+;;; have the same Lisp signature but the C argument classes differ.
+(deftest fsbv.redefine-structure
+    (progn
+      (eval '(defcstruct fsbv-changing (a :int) (b :int)))
+      (let ((first (eval '(foreign-funcall "sumpair" (:struct fsbv-changing)
+                                            '(a 1 b 2) :int))))
+        (eval '(defcstruct fsbv-changing (x :double) (y :double)))
+        (values first (eval '(foreign-funcall "sum_two_doubles" (:struct fsbv-changing)
+                                               '(x 40d0 y 2d0) :int)))))
+  3 42)
+
+;;; Not every backend supports unions by value.
+#-miser
+(progn
+  (defcunion fsbv-counted (elements :int :count 4))
+
+  (deftest fsbv.union-count
+      (with-foreign-object (value '(:union fsbv-counted))
+        (dotimes (i 4) (setf (mem-aref value :int i) (+ 39 i)))
+        (foreign-funcall "last_union_element" (:union fsbv-counted) value :int))
+    42))
+
+#+egcl
+(progn
+  (defcunion (fsbv-oversized :size 64) (element :int))
+
+  (deftest fsbv.union-explicit-size
+      (handler-case
+          (macroexpand-1 '(foreign-funcall "unused" (:union fsbv-oversized) x :int))
+        (cffi::egcl-aggregate-error () :rejected))
+    :rejected)
+
+  (define-foreign-type fsbv-pair-alias (cffi::foreign-type-alias) ()
+    (:default-initargs :actual-type (cffi::parse-type '(:struct struct-pair)))
+    (:simple-parser fsbv-pair-alias))
+
+  (defmethod expand-from-foreign (value (type fsbv-pair-alias))
+    `(convert-from-foreign ,value '(:struct struct-pair)))
+
+  (defcstruct fsbv-wrapped (p fsbv-pair-alias) (x :double))
+
+  (deftest fsbv.struct-alias
+      (values (foreign-funcall "doublepair" (:struct struct-pair) '(2 . 3) fsbv-pair-alias)
+              (cffi::egcl-type-descriptor '(:struct fsbv-wrapped)))
+    (4 . 6) (:struct (:struct :int :int) :double)))

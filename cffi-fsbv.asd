@@ -30,8 +30,10 @@
   :maintainer "Luis Oliveira <loliveira@common-lisp.net>"
   :licence "MIT"
   :depends-on ("cffi"
-               (:feature (:not (:and :miser :miser-ffi-full)) "cffi-fsbv-libffi"))
+               (:feature (:not (:or (:and :miser :miser-ffi-full) :egcl))
+                "cffi-fsbv-libffi"))
   :components
   ((:module "src"
     :components
-    ((:file "cffi-miser-fsbv" :if-feature (:and :miser :miser-ffi-full))))))
+    ((:file "cffi-miser-fsbv" :if-feature (:and :miser :miser-ffi-full))
+     (:file "cffi-egcl-fsbv" :if-feature :egcl)))))
