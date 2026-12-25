@@ -118,6 +118,15 @@
 (defun null-terminator-len (encoding)
   (length (enc-nul-encoding (get-character-encoding encoding))))
 
+(defun %write-foreign-string (string start end buffer bufsize counter encode nul-len)
+  (assert (plusp bufsize))
+  (multiple-value-bind (size end)
+      (funcall counter string start end (- bufsize nul-len))
+    (funcall encode string start end buffer 0)
+    (dotimes (i nul-len)
+      (setf (mem-ref buffer :char (+ size i)) 0)))
+  buffer)
+
 (defun lisp-string-to-foreign (string buffer bufsize &key (start 0) end offset
                                (encoding *default-foreign-encoding*))
   (check-type string string)
@@ -126,15 +135,10 @@
   (with-checked-simple-vector ((string (coerce string 'babel:unicode-string))
                                (start start) (end end))
     (declare (type simple-string string))
-    (let ((mapping (lookup-mapping *foreign-string-mappings* encoding))
-          (nul-len (null-terminator-len encoding)))
-      (assert (plusp bufsize))
-      (multiple-value-bind (size end)
-          (funcall (octet-counter mapping) string start end (- bufsize nul-len))
-        (funcall (encoder mapping) string start end buffer 0)
-        (dotimes (i nul-len)
-          (setf (mem-ref buffer :char (+ size i)) 0))))
-    buffer))
+    (let ((mapping (lookup-mapping *foreign-string-mappings* encoding)))
+      (%write-foreign-string string start end buffer bufsize
+                             (octet-counter mapping) (encoder mapping)
+                             (null-terminator-len encoding)))))
 
 ;;; Expands into a loop that calculates the length of the foreign
 ;;; string at PTR plus OFFSET, using ACCESSOR and looking for a null
@@ -149,12 +153,23 @@
 ;;; at POINTER plus OFFSET octets, assumed to be encoded in ENCODING,
 ;;; a CFFI encoding.  This should be smart enough to look for 8-bit vs
 ;;; 16-bit null terminators, as appropriate for the encoding.
-(defun foreign-string-length (pointer &key (encoding *default-foreign-encoding*)
-                              (offset 0))
-  (ecase (null-terminator-len encoding)
+(defun %terminated-length (pointer offset nul-length)
+  (ecase nul-length
     (1 (%foreign-string-length pointer offset :uint8 1))
     (2 (%foreign-string-length pointer offset :uint16 2))
     (4 (%foreign-string-length pointer offset :uint32 4))))
+
+(defun foreign-string-length (pointer &key (encoding *default-foreign-encoding*)
+                              (offset 0))
+  (%terminated-length pointer offset (null-terminator-len encoding)))
+
+(defun %decode-string (pointer offset count max-chars counter decode)
+  (assert (plusp max-chars))
+  (multiple-value-bind (size new-end)
+      (funcall counter pointer offset (+ offset count) max-chars)
+    (let ((string (make-string size :element-type 'babel:unicode-char)))
+      (funcall decode pointer offset new-end string 0)
+      (values string (- new-end offset)))))
 
 (defun foreign-string-to-lisp (pointer &key (offset 0) count
                                (max-chars (1- array-total-size-limit))
@@ -167,15 +182,21 @@ pointer, NIL is returned."
                      (foreign-string-length
                       pointer :encoding encoding :offset offset)))
           (mapping (lookup-mapping *foreign-string-mappings* encoding)))
-      (assert (plusp max-chars))
-      (multiple-value-bind (size new-end)
-          (funcall (code-point-counter mapping)
-                   pointer offset (+ offset count) max-chars)
-        (let ((string (make-string size :element-type 'babel:unicode-char)))
-          (funcall (decoder mapping) pointer offset new-end string 0)
-          (values string (- new-end offset)))))))
+      (%decode-string pointer offset count max-chars
+                      (code-point-counter mapping) (decoder mapping)))))
 
 ;;;# Using Foreign Strings
+
+(defun %allocate-string (string start end count nul-length encode)
+  (let* ((length (+ count nul-length))
+         (ptr (foreign-alloc :char :count length)))
+    (unwind-protect-case ()
+        (progn
+          (funcall encode string start end ptr 0)
+          (dotimes (i nul-length)
+            (setf (mem-ref ptr :char (+ count i)) 0)))
+      (:abort (foreign-free ptr)))
+    (values ptr length)))
 
 (defun foreign-string-alloc (string &key (encoding *default-foreign-encoding*)
                              (null-terminated-p t) (start 0) end)
@@ -187,17 +208,8 @@ The string must be freed with FOREIGN-STRING-FREE."
     (declare (type simple-string string))
     (let* ((mapping (lookup-mapping *foreign-string-mappings* encoding))
            (count (funcall (octet-counter mapping) string start end 0))
-           (nul-length (if null-terminated-p
-                           (null-terminator-len encoding)
-                           0))
-           (length (+ count nul-length))
-           (ptr (foreign-alloc :char :count length)))
-      (unwind-protect-case ()
-          (funcall (encoder mapping) string start end ptr 0)
-        (:abort (foreign-free ptr)))
-      (dotimes (i nul-length)
-        (setf (mem-ref ptr :char (+ count i)) 0))
-      (values ptr length))))
+           (nul-length (if null-terminated-p (null-terminator-len encoding) 0)))
+      (%allocate-string string start end count nul-length (encoder mapping)))))
 
 (defun foreign-string-free (ptr)
   "Free a foreign string allocated by FOREIGN-STRING-ALLOC."
@@ -305,3 +317,95 @@ buffer along with ARGS." ; fix wording, sigh
 
 (defmethod translate-from-foreign (value (type foreign-string+ptr-type))
   (list (call-next-method) value))
+
+#+miser
+(progn
+  ;; Resolve only the selected direction of a known codec when loading the
+  ;; tape. A stripped program then needs neither of the encoding registries.
+  (defun %fixed-string-call (form function arguments options counter codec env)
+    ;; Leave computed keys and repeated :ENCODING arguments alone. Even an
+    ;; ignored duplicate can have side effects.
+    (unless (and (evenp (length options))
+                 (loop for (key) on options by #'cddr
+                       unless (keywordp key) return nil
+                       count (eq key ':encoding) into n
+                       finally (return (= n 1))))
+      (return-from %fixed-string-call form))
+    (let* ((spec (getf options ':encoding))
+           (name (and (constantp spec env) (constant-form-value spec env))))
+      (unless (and (keywordp name) (gethash name *foreign-string-mappings*))
+        (return-from %fixed-string-call form))
+      `(,function ,@arguments
+         (load-time-value (,counter (lookup-mapping *foreign-string-mappings* ',name)) t)
+         (load-time-value (,codec (lookup-mapping *foreign-string-mappings* ',name)) t)
+         (load-time-value (null-terminator-len ',name) t)
+         ,@(alexandria:remove-from-plist options ':encoding))))
+
+  (defun %string-range (string start end)
+    (check-type string string)
+    ;; Miser strings already hold Unicode characters.
+    (with-checked-simple-vector ((s string) (start start) (end end))
+      (values s start end)))
+
+  (defun %fixed-alloc (string counter encode nul-size &key (null-terminated-p t) (start 0) end)
+    (multiple-value-bind (s start end) (%string-range string start end)
+      (%allocate-string s start end (funcall counter s start end 0)
+                        (if null-terminated-p nul-size 0) encode)))
+
+  (defun %fixed-write (string buffer bufsize counter encode nul-size &key (start 0) end offset)
+    (multiple-value-bind (s start end) (%string-range string start end)
+      (%write-foreign-string s start end (if offset (inc-pointer buffer offset) buffer)
+                             bufsize counter encode nul-size)))
+
+  (defun %fixed-read (pointer counter decode nul-size
+                      &key (offset 0) count (max-chars (1- array-total-size-limit)))
+    (unless (null-pointer-p pointer)
+      (%decode-string pointer offset (or count (%terminated-length pointer offset nul-size))
+                      max-chars counter decode)))
+
+  (define-compiler-macro foreign-string-alloc (&whole form string &rest options &environment env)
+    (%fixed-string-call form '%fixed-alloc (list string) options 'octet-counter 'encoder env))
+
+  (define-compiler-macro lisp-string-to-foreign
+      (&whole form string buffer bufsize &rest options &environment env)
+    (%fixed-string-call form '%fixed-write (list string buffer bufsize) options
+                        'octet-counter 'encoder env))
+
+  (define-compiler-macro foreign-string-to-lisp (&whole form pointer &rest options &environment env)
+    (%fixed-string-call form '%fixed-read (list pointer) options 'code-point-counter 'decoder env))
+
+  (defun %fixed-string-type-p (type)
+    (and (member (class-of type) (list (find-class 'foreign-string-type)
+                                       (find-class 'foreign-string+ptr-type)))
+         (keywordp (encoding type))
+         (gethash (encoding type) *foreign-string-mappings*)))
+
+  (defmethod expand-to-foreign (value (type foreign-string-type))
+    (unless (%fixed-string-type-p type)
+      (return-from expand-to-foreign (call-next-method)))
+    (once-only (value)
+      `(cond ((stringp ,value)
+              (values (foreign-string-alloc ,value :encoding ',(encoding type))
+                      ,(fst-free-to-foreign-p type)))
+             ((pointerp ,value) (values ,value nil))
+             (t (error "~A is not a Lisp string or pointer." ,value)))))
+
+  (defmethod expand-to-foreign-dyn (value var body (type foreign-string-type))
+    (unless (%fixed-string-type-p type)
+      (return-from expand-to-foreign-dyn (call-next-method)))
+    (with-unique-names (free)
+      `(multiple-value-bind (,var ,free) ,(expand-to-foreign value type)
+         (unwind-protect (progn ,@body)
+           (when ,free (foreign-string-free ,var))))))
+
+  (defmethod expand-from-foreign (value (type foreign-string-type))
+    (unless (%fixed-string-type-p type)
+      (return-from expand-from-foreign (call-next-method)))
+    (once-only (value)
+      (let* ((decode `(foreign-string-to-lisp ,value :encoding ',(encoding type)))
+             (result (if (typep type 'foreign-string+ptr-type)
+                         `(list ,decode ,value)
+                         `(values ,decode))))
+        (if (fst-free-from-foreign-p type)
+            `(unwind-protect ,result (foreign-free ,value))
+            result)))))
