@@ -71,6 +71,7 @@
      (:file "types")
      (:file "enum")
      (:file "strings")
+     (:file "cffi-miser-strings" :if-feature :miser)
      (:file "structures")
      (:file "functions")
      (:file "foreign-vars")
