@@ -184,3 +184,29 @@ struct bitfield_struct structbitfield (unsigned int x) {
   ret.b = x;
   return ret;
 }
+
+union int_array {
+  int elements[4];
+};
+
+DLLEXPORT
+int last_union_element (union int_array value)
+{
+  return value.elements[3];
+}
+
+struct two_doubles {
+  double x, y;
+};
+
+DLLEXPORT
+int sum_two_doubles (struct two_doubles value)
+{
+  return (int)(value.x + value.y);
+}
+
+DLLEXPORT
+const char *pair_label (struct struct_pair value)
+{
+  return value.a == value.b ? "equal" : "different";
+}

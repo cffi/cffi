@@ -190,9 +190,9 @@
         (aref vector 0)))
   200)
 
-;;; ABCL copies in and out: other element types are an error.
-#+abcl
-(deftest shareable-vector.abcl.element-type
+;;; Copying backends must reject unsupported element types.
+#+(or abcl egcl)
+(deftest shareable-vector.element-type
     (handler-case
         (cffi::with-pointer-to-vector-data (pointer (vector 1 2 3))
           (declare (ignore pointer))

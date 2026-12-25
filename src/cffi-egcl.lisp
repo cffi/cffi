@@ -38,12 +38,6 @@
 ;;; *FOREIGN-STRUCTURES-BY-VALUE* hook in cffi-egcl-fsbv.lisp.
 ;;;
 
-;;;# Mis-features
-;;;
-;;; EGCL resolves a foreign symbol through the platform loader's default
-;;; scope, so a symbol is not tied to the library option of its call site.
-(pushnew 'flat-namespace *features*)
-
 ;;;# Symbol Case
 
 (declaim (inline canonicalize-symbol-name-case))
@@ -169,16 +163,18 @@ WITH-POINTER-TO-VECTOR-DATA."
 
 (defun vector-element-type (vector)
   "The EGCL-FFI type laid out like the elements of VECTOR."
-  (let ((type (array-element-type vector)))
-    (loop for (lisp-type . foreign-type)
-            in '(((unsigned-byte 8) . :uint8) ((signed-byte 8) . :int8)
+  (let ((type (array-element-type vector))
+        (types '(((unsigned-byte 8) . :uint8) ((signed-byte 8) . :int8)
                  ((unsigned-byte 16) . :uint16) ((signed-byte 16) . :int16)
                  ((unsigned-byte 32) . :uint32) ((signed-byte 32) . :int32)
                  ((unsigned-byte 64) . :uint64) ((signed-byte 64) . :int64)
-                 (single-float . :float) (double-float . :double))
+                 (single-float . :float) (double-float . :double))))
+    (loop for (lisp-type . foreign-type) in types
           when (and (subtypep type lisp-type) (subtypep lisp-type type))
             return foreign-type
-          finally (return :unsigned-char))))
+          finally (error 'type-error :datum vector
+                         :expected-type
+                         `(or ,@(loop for (element) in types collect `(vector ,element)))))))
 
 (defmacro with-pointer-to-vector-data ((ptr-var vector) &body body)
   "Bind PTR-VAR to a foreign pointer to the data in VECTOR."
@@ -222,24 +218,40 @@ WITH-POINTER-TO-VECTOR-DATA."
 ;;; because a call site resolves its symbol on every call; closing a
 ;;; library retires the cache, since its symbols are gone with it.
 
-(defvar *symbol-pointer-cache* (make-hash-table :test 'equal)
+(defvar *symbol-lock* (egcl-thread:make-mutex :name "CFFI symbol cache"))
+(defvar *symbol-pointer-cache* (make-hash-table :test 'equal :synchronized t)
   "Foreign symbol name -> pointer, for symbols found in the default scope.")
 
 (defun %foreign-symbol-pointer (name library)
   "Returns a pointer to a foreign symbol NAME, or NIL if it is not found."
-  (let ((scope (unless (or (null library) (eq library :default)) library)))
+  (let ((scope (unless (eq library :default) library)))
     (handler-case (egcl-ffi:foreign-symbol-pointer name scope)
       (egcl-ffi:ffi-error () nil))))
 
-(defun foreign-function-pointer (name)
-  "Return a pointer to the foreign function NAME, signalling an error if
-no such symbol is defined."
-  (declare (string name))
-  (or (gethash name *symbol-pointer-cache*)
-      (let ((pointer (%foreign-symbol-pointer name :default)))
-        (unless pointer
-          (error "Undefined foreign function: ~S" name))
-        (setf (gethash name *symbol-pointer-cache*) pointer))))
+(defun foreign-function-pointer (name library)
+  "Resolve a named call in its requested library or the default scope."
+  (flet ((resolve ()
+           (or (cffi:foreign-symbol-pointer name :library library)
+               (error "Undefined foreign function ~S in ~S" name library))))
+    (if (eq library :default)
+        (or (gethash name *symbol-pointer-cache*)
+            (egcl-thread:with-mutex (*symbol-lock*)
+              (setf (gethash name *symbol-pointer-cache*) (resolve))))
+        ;; Only a loaded canary library may legitimately lack a handle.
+        (if (cffi:foreign-library-loaded-p library)
+            (resolve)
+            (error "Foreign library ~S is not loaded" library)))))
+
+(defun reset-foreign-state ()
+  ;; Saved handles are process-local. Forget them so LOAD-FOREIGN-LIBRARY
+  ;; can open a fresh handle without trying to close the old one.
+  (clrhash *symbol-pointer-cache*)
+  (dolist (library (cffi:list-foreign-libraries))
+    (when (cffi::foreign-library-handle library)
+      (setf (cffi::foreign-library-handle library) nil
+            (cffi::foreign-library-load-state library) nil))))
+
+(pushnew 'reset-foreign-state egcl-ext:*init-hooks*)
 
 ;;;# Calling Foreign Functions
 ;;;
@@ -280,11 +292,10 @@ the EGCL return type of the call described by ARGS."
           `(progn ,call (values))
           call))))
 
-(defmacro %foreign-funcall (name args &key library convention)
+(defmacro %foreign-funcall (name args &key (library :default) convention)
   "Call the foreign function NAME with ARGS."
-  (declare (ignore library))
   (check-calling-convention convention)
-  `(%%foreign-funcall (foreign-function-pointer ,name) ,args))
+  `(%%foreign-funcall (foreign-function-pointer ,name ',library) ,args))
 
 (defmacro %foreign-funcall-pointer (ptr args &key convention)
   "Call the foreign function at PTR with ARGS."
@@ -295,10 +306,9 @@ the EGCL return type of the call described by ARGS."
 ;;; needs to apply the ABI's rules to the variable arguments.  CFFI has
 ;;; already promoted the types of the variable part.
 (defmacro %foreign-funcall-varargs (name fixed-args varargs
-                                    &key library convention)
-  (declare (ignore library))
+                                    &key (library :default) convention)
   (check-calling-convention convention)
-  `(%%foreign-funcall (foreign-function-pointer ,name)
+  `(%%foreign-funcall (foreign-function-pointer ,name ',library)
                       ,(append fixed-args varargs)
                       ,(floor (length fixed-args) 2)))
 
@@ -316,45 +326,37 @@ the EGCL return type of the call described by ARGS."
 ;;; changes the signature needs a new entry, and the old one stays alive:
 ;;; C may still be holding it, and freeing it under C is not recoverable.
 
-(defvar *callback-functions* (make-hash-table :test 'eq)
-  "Callback name -> the Lisp function that name currently stands for.")
+(defvar *callback-lock* (egcl-thread:make-mutex :name "CFFI callback registration"))
+(defvar *callbacks* (make-hash-table :test 'eq :synchronized t)
+  "Callback name -> (signature function entry), published together.")
 
-(defvar *callbacks* (make-hash-table :test 'eq)
-  "Callback name -> (EGCL callback . signature) serving that name.")
-
-(defun %register-callback (name trampoline return-type argument-types)
-  "Ensure NAME has a foreign entry with the given signature, and return it.
-TRAMPOLINE is called with the foreign arguments; it looks up NAME's current
-function, so a redefinition does not need a new entry."
-  (let ((signature (cons return-type argument-types))
-        (existing (gethash name *callbacks*)))
-    (if (and existing (equal (cdr existing) signature))
-        (car existing)
-        ;; A previous entry with a different signature is deliberately not
-        ;; freed: C may still call it, and its Lisp side now errors.
-        (car (setf (gethash name *callbacks*)
-                   (cons (egcl-ffi:make-callback
-                          trampoline
-                          (egcl-type return-type)
-                          (mapcar #'egcl-type argument-types))
-                         signature))))))
+(defun %register-callback (name function return-type argument-types)
+  (let ((signature (cons return-type argument-types)))
+    (egcl-thread:with-mutex (*callback-lock*)
+      (let* ((old (gethash name *callbacks*))
+             (entry
+               (if (and old (equal signature (first old)))
+                   (third old)
+                   (egcl-ffi:make-callback
+                    (lambda (&rest args)
+                      (let ((current (gethash name *callbacks*)))
+                        (unless (equal signature (first current))
+                          (error "Obsolete callback signature for ~S" name))
+                        (apply (second current) args)))
+                    (egcl-type return-type)
+                    (mapcar #'egcl-type argument-types)))))
+        (setf (gethash name *callbacks*) (list signature function entry))
+        (egcl-ffi:callback-pointer entry)))))
 
 (defmacro %defcallback (name return-type arg-names arg-types body
                         &key convention)
   (check-calling-convention convention)
-  `(progn
-     (setf (gethash ',name *callback-functions*)
-           (lambda (,@arg-names) ,body))
-     (%register-callback ',name
-                         (lambda (,@arg-names)
-                           (funcall (gethash ',name *callback-functions*)
-                                    ,@arg-names))
-                         ',return-type ',arg-types)
-     (%callback ',name)))
+  `(%register-callback ',name (lambda (,@arg-names) ,body)
+                       ',return-type ',arg-types))
 
 (defun %callback (name)
   "Return a pointer to the foreign entry of the callback NAME."
-  (let ((callback (car (gethash name *callbacks*))))
+  (let ((callback (third (gethash name *callbacks*))))
     (unless callback
       (error "Undefined callback: ~S" name))
     (egcl-ffi:callback-pointer callback)))
@@ -364,13 +366,15 @@ function, so a redefinition does not need a new entry."
 (defun %load-foreign-library (name path)
   "Load a foreign library from PATH and return its handle."
   (declare (ignore name))
-  (clrhash *symbol-pointer-cache*)
-  (egcl-ffi:load-foreign-library path))
+  (egcl-thread:with-mutex (*symbol-lock*)
+    (prog1 (egcl-ffi:load-foreign-library path)
+      (clrhash *symbol-pointer-cache*))))
 
 (defun %close-foreign-library (handle)
   "Close a foreign library, invalidating pointers to its symbols."
-  (clrhash *symbol-pointer-cache*)
-  (egcl-ffi:close-foreign-library handle))
+  (egcl-thread:with-mutex (*symbol-lock*)
+    (prog1 (egcl-ffi:close-foreign-library handle)
+      (clrhash *symbol-pointer-cache*))))
 
 (defun native-namestring (pathname)
   (namestring pathname))

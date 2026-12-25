@@ -61,6 +61,11 @@ aggregate type to its ABI layer."))
       (slot-count slot)
       1))
 
+(defun egcl-array-descriptor (element count)
+  (if (= count 1)
+      element
+      (cons :struct (make-list count :initial-element element))))
+
 (defun egcl-type-descriptor (type)
   "Return the EGCL-FFI type descriptor for the CFFI type TYPE.
 
@@ -70,17 +75,23 @@ array by its elements, and the runtime has no array descriptor."
   (let ((parsed (ensure-parsed-base-type type)))
     (typecase parsed
       (foreign-union-type
-       (list* :union (mapcar (lambda (slot)
-                               (egcl-slot-descriptor slot parsed))
-                             (slots-in-order parsed))))
+       ;; All members start at offset zero. Repeating an element as
+       ;; several members would describe a union of scalars, not an array.
+       (let ((descriptor
+               (cons :union
+                     (loop for slot in (slots-in-order parsed)
+                           for element = (egcl-slot-descriptor slot parsed)
+                           for count = (egcl-slot-count slot)
+                           collect (egcl-array-descriptor element count)))))
+         (check-egcl-layout descriptor parsed)
+         descriptor))
       (foreign-struct-type
        (egcl-struct-descriptor parsed))
       (foreign-array-type
-       (let ((element (egcl-type-descriptor (element-type parsed)))
-             (count (reduce #'* (dimensions parsed))))
-         (if (= count 1)
-             element
-             (list* :struct (make-list count :initial-element element)))))
+       (egcl-array-descriptor (egcl-type-descriptor (element-type parsed))
+                              (reduce #'* (dimensions parsed))))
+      (foreign-type-alias
+       (egcl-type-descriptor (actual-type parsed)))
       (t (cffi-sys::egcl-type (canonicalize parsed))))))
 
 (defun egcl-slot-descriptor (slot struct-type)
@@ -129,75 +140,72 @@ alignment CFFI computed for TYPE."
        (unparse-type type) (foreign-type-size type)
        (foreign-type-alignment type) size alignment))))
 
-;;;# Call plans
-;;;
-;;; Describing a signature means consing and checking a layout, so the
-;;; result is kept, keyed by the signature itself.  Two threads racing to
-;;; describe the same signature may both build it and one store wins;
-;;; plans are values, so that costs work and nothing else.
+;;;# Calls
 
-(defvar *egcl-call-plans* (make-hash-table :test 'equal)
-  "Signature (return-type . argument-types) -> (return-descriptor
-. argument-descriptors).")
-
-(defun egcl-call-plan (return-type argument-types)
-  "The EGCL-FFI descriptors for a call returning RETURN-TYPE and taking
-ARGUMENT-TYPES."
-  (let ((signature (cons return-type argument-types)))
-    (or (gethash signature *egcl-call-plans*)
-        (setf (gethash signature *egcl-call-plans*)
-              (cons (if (eql return-type :void)
-                        :void
-                        (egcl-type-descriptor return-type))
-                    (mapcar #'egcl-type-descriptor argument-types))))))
-
-;;;# The call itself
-
-(defun translate-objects-ret (symbols function-arguments types return-type
-                              call-form)
-  "Like TRANSLATE-OBJECTS, for a call whose result arrives in foreign
-storage: a built-in return type is read back here, since
-EXPAND-FROM-FOREIGN will not do it for us."
-  (translate-objects
-   symbols
-   function-arguments
-   types
-   return-type
-   (if (or (eql return-type :void)
-           (typep (parse-type return-type) 'translatable-foreign-type))
-       call-form
-       `(mem-ref ,call-form ',(canonicalize-foreign-type return-type)))
-   t))
+(defun egcl-bind-argument (arg var type ctype descriptor body)
+  ;; The runtime always takes an address. Preserve the dynamic extent
+  ;; of translated scalars and accept existing storage for aggregates.
+  (let ((parsed (parse-type type))
+        (size (egcl-ffi:foreign-type-size descriptor)))
+    (with-unique-names (value invoke)
+      (if (structure-by-value-p ctype)
+          (let ((effective (follow-typedefs parsed)))
+            `(let ((,value ,arg))
+               (flet ((,invoke (,var) ,body))
+                 (declare (dynamic-extent #',invoke))
+                 (if (pointerp ,value)
+                     (,invoke ,value)
+                     (with-foreign-pointer (,var ,size)
+                       ,(if (typep effective 'translatable-foreign-type)
+                            (expand-into-foreign-memory value effective var)
+                            `(translate-into-foreign-memory ,value ,effective ,var))
+                       (,invoke ,var))))))
+          (expand-to-foreign-dyn
+           arg value
+           (list `(with-foreign-pointer (,var ,size)
+                    (setf (mem-ref ,var ',ctype) ,value)
+                    ,body))
+           parsed)))))
 
 (defun foreign-funcall-form/fsbv-with-egcl (function function-arguments
                                             symbols types return-type
                                             argument-types
                                             &optional pointerp
                                               (library :default))
-  "A body for FOREIGN-FUNCALL that calls FUNCTION through EGCL's
-aggregate call interface.  Every argument is passed by address, which is
-what TRANSLATE-OBJECTS-RET's indirect translation produces."
-  (let ((function-form
-          (cond (pointerp function)
-                ((eq library :default)
-                 `(cffi-sys::foreign-function-pointer ,function))
-                (t `(or (foreign-symbol-pointer ,function :library ',library)
-                        (error "Undefined foreign function ~S in ~S"
-                               ,function ',library))))))
-    (if (eql return-type :void)
-        (translate-objects-ret
-         symbols function-arguments types return-type
-         `(let ((plan (egcl-call-plan ',return-type ',argument-types)))
-            (egcl-ffi:foreign-call-buffered ,function-form (car plan)
-                                             (cdr plan) (list ,@symbols)
-                                             (null-pointer))
-            (values)))
-        `(with-foreign-object (result ',return-type)
-           ,(translate-objects-ret
-             symbols function-arguments types return-type
-             `(let ((plan (egcl-call-plan ',return-type ',argument-types)))
-                (egcl-ffi:foreign-call-buffered ,function-form (car plan)
-                                                 (cdr plan) (list ,@symbols)
-                                                 result)))))))
+  ;; Capture the layout at macroexpansion. A recompiled call must see
+  ;; the current definition of every type, including nested aggregates.
+  (let* ((target (if pointerp function
+                     `(cffi-sys::foreign-function-pointer ,function ',library)))
+         (ret (canonicalize-foreign-type return-type))
+         (descriptor (egcl-type-descriptor ret))
+         (arguments (mapcar #'egcl-type-descriptor argument-types))
+         (result (unless (eq ret :void) (gensym "RESULT")))
+         (call `(egcl-ffi:foreign-call-buffered
+                 ,target ',descriptor ',arguments (list ,@symbols)
+                 ,(or result '(null-pointer))))
+         (value (gensym "VALUE"))
+         ;; Call once even if a translator ignores or repeats its input.
+         (body (cond ((null result) `(progn ,call (values)))
+                     ((structure-by-value-p ret)
+                      `(progn ,call ,(expand-from-foreign result (parse-type return-type))))
+                     (t `(progn
+                           ,call
+                           (let ((,value (mem-ref ,result ',ret)))
+                             (declare (ignorable ,value))
+                             ,(expand-from-foreign value (parse-type return-type))))))))
+    (loop for arg in (reverse function-arguments)
+          for var in (reverse symbols)
+          for type in (reverse types)
+          for ctype in (reverse argument-types)
+          for desc in (reverse arguments)
+          do (setf body (egcl-bind-argument arg var type ctype desc body)))
+    (if result
+        `(with-foreign-pointer (,result ,(egcl-ffi:foreign-type-size descriptor))
+           ,body)
+        body)))
 
 (setf *foreign-structures-by-value* 'foreign-funcall-form/fsbv-with-egcl)
+(pushnew :fsbv *features*)
+
+;; Compatibility with existing cffi-libffi callers.
+(defctype :sizet :size)

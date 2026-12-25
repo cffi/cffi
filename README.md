@@ -28,6 +28,20 @@ native support fall back to CFFI-FSBV-LIBFFI, which requires
 [libffi](https://sourceware.org/libffi/). CFFI-LIBFFI is kept as a
 deprecated compatibility alias for CFFI-FSBV.
 
+Evergreen Common Lisp (EGCL) uses its native `EGCL-FFI` for scalar and
+by-value calls. Load `cffi-fsbv` for structures and unions. The backend
+checks aggregate sizes, alignments and offsets at macroexpansion.
+EGCL provides scalar callbacks on Linux x86-64 and in its Windows x64
+preview. The CFFI backend has been tested on Linux x86-64. Callbacks
+can reenter Lisp during direct foreign calls. EGCL rejects callbacks
+from C-created threads and from calls deferred while other Lisp threads
+run. Reload external libraries after restoring an image.
+
+`with-pointer-to-vector-data` copies specialized vectors of signed or
+unsigned 8-, 16-, 32- and 64-bit integers and single or double floats to
+foreign memory. It writes changes back on exit. The pointer is valid only
+within the body. Unsupported element types signal a type error.
+
 The CFFI/C2FFI subsystem generates CFFI bindings from C header files,
 using [c2ffi](https://github.com/rpav/c2ffi).
 
