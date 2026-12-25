@@ -101,19 +101,18 @@ descriptor size always matches the layout frozen at macroexpansion time."
       (return-from %miser-bind-argument
         (expand-to-foreign-dyn arg var (list body) parsed)))
     (let ((effective (follow-typedefs parsed)))
-      (with-unique-names (value body-fn)
-        `(let ((,value ,arg))
-           (flet ((,body-fn (,var)
-                    ,body))
-             (declare (dynamic-extent #',body-fn))
-             (cond ((pointerp ,value)
-                    (,body-fn ,value))
-                   (t
-                    (with-foreign-pointer (,var ,arg-size)
-                      ,(if (typep effective 'translatable-foreign-type)
-                           (expand-into-foreign-memory value effective var)
-                           `(translate-into-foreign-memory ,value ,effective ,var))
-                      (,body-fn ,var))))))))))
+      (with-unique-names (value storage)
+        `(let* ((,value ,arg)
+                (,storage (unless (pointerp ,value) (%foreign-alloc ,arg-size)))
+                (,var (or ,storage ,value)))
+           (unwind-protect
+                (progn
+                  (when ,storage
+                    ,(if (typep effective 'translatable-foreign-type)
+                         (expand-into-foreign-memory value effective var)
+                         `(translate-into-foreign-memory ,value ,effective ,var)))
+                  ,body)
+             (when ,storage (foreign-free ,storage))))))))
 
 (defun %foreign-funcall-form/miser-fsbv (function function-arguments symbols types
                                          return-type argument-types
@@ -124,8 +123,9 @@ descriptor size always matches the layout frozen at macroexpansion time."
          (arg-descs (mapcar (lambda (type) (%miser-fsbv-type (parse-type type)))
                             argument-types))
          (result (when (structure-by-value-p ret) (gensym "RESULT")))
-         (signature `(cffi-sys::%cached-signature ',ret-desc ',arg-descs))
-         (call `(miser-ffi:foreign-call-vector ,fn ,signature (vector ,@symbols)
+         (signature (cffi-sys::%signature-form ret-desc arg-descs))
+         (call `(miser-ffi:foreign-call-vector ,fn ,signature
+                                               ,(cffi-sys::%argument-vector-form symbols)
                                                ,@(when result (list result))))
          (form (cond (result
                       (let ((effective (follow-typedefs (parse-type return-type)))

@@ -220,6 +220,20 @@
     (foreign-funcall-pointer (foreign-symbol-pointer "abs") nil :int -42 :int)
   42)
 
+#+miser
+(deftest funcall.miser.fixed-signature
+    (let ((fn (foreign-symbol-pointer "strlen")))
+      (with-foreign-string (ptr "abc" :encoding :ascii)
+        (flet ((len (arg)
+                 (foreign-funcall-pointer fn () (:string :encoding :ascii) arg :size)))
+          ;; Warm the call site. With a borrowed pointer, only the argument
+          ;; vector and the cleanup's return values need space per call.
+          (let ((first (len "test"))
+                (before (miser-ext:get-bytes-consed)))
+            (values first (loop repeat 1000 sum (len ptr))
+                    (< (- (miser-ext:get-bytes-consed) before) 64000))))))
+  4 3000 t)
+
 ;;;# Namespaces
 
 #-cffi-sys::flat-namespace

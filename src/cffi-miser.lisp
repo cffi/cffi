@@ -151,6 +151,17 @@ CFFI treats :CHAR as signed 8-bit on all platforms."
   "Store VALUE as TYPE at OFFSET bytes from PTR."
   (setf (miser-ffi:foreign-ref ptr (%miser-type type) offset) value))
 
+;; CFFI's slot and array expanders supply a literal built-in type.
+(define-compiler-macro %mem-ref (&whole form ptr type &optional (offset 0))
+  (if (keywordp type)
+      `(miser-ffi:foreign-ref ,ptr ',(%miser-type type) ,offset)
+      form))
+
+(define-compiler-macro %mem-set (&whole form value ptr type &optional (offset 0))
+  (if (keywordp type)
+      `(funcall #'(setf miser-ffi:foreign-ref) ,value ,ptr ',(%miser-type type) ,offset)
+      form))
+
 ;;;# Loading and Closing Foreign Libraries
 
 (defun %load-foreign-library (name path)
@@ -182,15 +193,6 @@ CFFI treats :CHAR as signed 8-bit on all platforms."
 
 ;;;# Calling Foreign Functions
 
-(defvar *signature-cache* (make-hash-table :test 'equal))
-
-(defun %cached-signature (return-type arg-types)
-  (let ((key (cons return-type arg-types)))
-    (miser-ext:with-locked-hash-table (*signature-cache*)
-      (or (gethash key *signature-cache*)
-          (setf (gethash key *signature-cache*)
-                (miser-ffi:make-foreign-signature return-type arg-types))))))
-
 (defun %resolve-function (name library)
   (or (cffi:foreign-symbol-pointer name :library library)
       (error "Undefined foreign function ~S~@[ in library ~S~]."
@@ -210,27 +212,48 @@ CFFI treats :CHAR as signed 8-bit on all platforms."
                        (push (pop args) forms)))))
     (values (nreverse types) (nreverse forms) return-type)))
 
-(defun %invoke (pointer return-type arg-types fixed-count arg-vector)
-  (let* ((sig (%cached-signature return-type arg-types))
-         (result (cond (fixed-count
-                        (miser-ffi:foreign-call-var-vector pointer sig fixed-count arg-vector))
-                       (t
-                        (miser-ffi:foreign-call-vector pointer sig arg-vector)))))
-    (cond ((eq return-type ':void) (values))
-          (t result))))
+(defun %signature-form (result types)
+  ;; Signatures are Lisp data, not native call interfaces. Only C long
+  ;; changes type code when a world starts on a VM with a different ABI.
+  (let ((spec (cons result types)))
+    (flet ((signature (spec)
+             `(load-time-value (miser-ffi:make-foreign-signature ',(car spec) ',(cdr spec)) t)))
+      (let ((narrow (sublis '((:long . :int32) (:unsigned-long . :uint32)) spec)))
+        (if (equal narrow spec)
+            (signature spec)
+            `(if (= 4 (miser-ffi:foreign-type-size ':long))
+                 ,(signature narrow)
+                 ,(signature (sublis '((:long . :int64) (:unsigned-long . :uint64)) spec))))))))
+
+(defun %argument-vector-form (forms)
+  ;; VECTOR also conses an &REST list on Miser. Keep the vector local to
+  ;; the call: evaluating an argument can itself make a foreign call.
+  (with-unique-names (argv)
+    `(let ((,argv (miser-internal/kernel/primitives:%allocate-vector
+                   ':simple-vector ,(length forms))))
+       ,@(loop for form in forms for i from 0
+               collect `(setf (svref ,argv ,i) ,form))
+       ,argv)))
+
+(defun %call-form (pointer args &optional fixed-count)
+  (multiple-value-bind (types forms result) (%parse-funcall-args args)
+    (let* ((signature (%signature-form result types))
+           (argv (%argument-vector-form forms))
+           (call (if fixed-count
+                     `(miser-ffi:foreign-call-var-vector ,pointer ,signature ,fixed-count ,argv)
+                     `(miser-ffi:foreign-call-vector ,pointer ,signature ,argv))))
+      (if (eq result ':void) `(progn ,call (values)) call))))
 
 (defmacro %foreign-funcall (name args &key (library ':default) convention)
   (declare (ignore convention))
-  (multiple-value-bind (types forms rettype) (%parse-funcall-args args)
-    `(%invoke (%resolve-function ',name ',library) ',rettype ',types nil (vector ,@forms))))
+  (%call-form `(%resolve-function ',name ',library) args))
 
 (defmacro %foreign-funcall-pointer (ptr args &key convention)
   (declare (ignore convention))
-  (multiple-value-bind (types forms rettype) (%parse-funcall-args args)
-    `(%invoke ,ptr ',rettype ',types nil (vector ,@forms))))
+  (%call-form ptr args))
 
 (defun %variadic-fixed-count (fixed-args varargs)
-  "Return the number of fixed arguments to pass to %INVOKE. VARARGS ends with
+  "Return the number of fixed arguments to pass to %CALL-FORM. VARARGS ends with
 the return type."
   (cond ((plusp (length fixed-args)) (floor (length fixed-args) 2))
         ((rest varargs)
@@ -239,21 +262,13 @@ the return type."
 
 (defmacro %foreign-funcall-varargs (name fixed-args varargs &key (library ':default) convention)
   (declare (ignore convention))
-  (let ((fixed-count (%variadic-fixed-count fixed-args varargs)))
-    (multiple-value-bind (types forms rettype)
-        (%parse-funcall-args (append fixed-args varargs))
-      `(%invoke (%resolve-function ',name ',library) ',rettype ',types
-                ,fixed-count
-                (vector ,@forms)))))
+  (%call-form `(%resolve-function ',name ',library) (append fixed-args varargs)
+              (%variadic-fixed-count fixed-args varargs)))
 
 (defmacro %foreign-funcall-pointer-varargs (pointer fixed-args varargs &key convention)
   (declare (ignore convention))
-  (let ((fixed-count (%variadic-fixed-count fixed-args varargs)))
-    (multiple-value-bind (types forms rettype)
-        (%parse-funcall-args (append fixed-args varargs))
-      `(%invoke ,pointer ',rettype ',types
-                ,fixed-count
-                (vector ,@forms)))))
+  (%call-form pointer (append fixed-args varargs)
+              (%variadic-fixed-count fixed-args varargs)))
 
 ;;;# Callbacks
 
@@ -275,7 +290,7 @@ current Lisp callback function so redefinition reuses the trampoline.")
               (t
                (let* ((cell (cons function nil))
                       (wrapper (lambda (&rest args) (apply (car cell) args)))
-                      (sig (%cached-signature miser-ret miser-args))
+                      (sig (miser-ffi:make-foreign-signature miser-ret miser-args))
                       (pointer (miser-ffi:make-foreign-callback wrapper sig)))
                  (setf (gethash name *callbacks*) (list pointer sig-key cell))
                  pointer)))))))
@@ -289,7 +304,7 @@ current Lisp callback function so redefinition reuses the trampoline.")
   (let* ((sig-key (second entry))
          (cell    (third entry))
          (wrapper (lambda (&rest args) (apply (car cell) args)))
-         (sig     (%cached-signature (car sig-key) (cdr sig-key)))
+         (sig     (miser-ffi:make-foreign-signature (car sig-key) (cdr sig-key)))
          (pointer (miser-ffi:make-foreign-callback wrapper sig)))
     (setf (first entry) pointer)
     pointer))
@@ -304,8 +319,6 @@ current Lisp callback function so redefinition reuses the trampoline.")
           (first entry)))))
 
 (defun %reset-cffi-caches ()
-  (miser-ext:with-locked-hash-table (*signature-cache*)
-    (clrhash *signature-cache*))
   (when (miser-ffi:foreign-callbacks-supported-p)
     (miser-ext:with-locked-hash-table (*callbacks*)
       (maphash (lambda (name entry)
