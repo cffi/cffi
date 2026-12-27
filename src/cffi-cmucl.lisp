@@ -254,12 +254,34 @@ WITH-POINTER-TO-VECTOR-DATA."
                          ,value)
                     value)))))))
 
+;;; Expands to the address of NAME's entry in the linkage table, which is
+;;; looked up on the first call and cached from then on.  Entries never
+;;; move, not even in a saved image.  The cache holds an integer because
+;;; saving an image may put it where the GC won't look for pointers.
+(defmacro cached-foreign-function-sap (name)
+  (with-unique-names (cache)
+    `(let ((,cache (load-time-value
+                    (make-array 1 :element-type '(unsigned-byte 32)
+                                  :initial-element 0))))
+       (declare (type (simple-array (unsigned-byte 32) (1)) ,cache))
+       (when (zerop (aref ,cache 0))
+         (setf (aref ,cache 0)
+               (sys:sap-int
+                (locally (declare (notinline sys:foreign-symbol-address))
+                  (sys:foreign-symbol-address ,name :flavor :code)))))
+       (sys:int-sap (aref ,cache 0)))))
+
+;;; CMUCL looks up an EXTERN-ALIEN while compiling, and signals an error
+;;; if it's undefined: https://gitlab.common-lisp.net/cmucl/cmucl/-/issues/74
+;;; So, look up the function when it's called instead.  Its type has to
+;;; stay visible to the compiler, or the call can't be open-coded.
 (defmacro %%foreign-funcall (name types fargs rettype)
   "Internal guts of %FOREIGN-FUNCALL."
   (narrow-return-form
    rettype
    `(alien-funcall
-     (extern-alien ,name (function ,rettype ,@types))
+     (sap-alien (cached-foreign-function-sap ,name)
+                (function ,rettype ,@types))
      ,@fargs)))
 
 (defmacro %foreign-funcall (name args &key library convention)

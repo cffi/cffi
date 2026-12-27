@@ -266,4 +266,15 @@
     (not (null (foreign-funcall "strchr" :string "" :int 1 :pointer)))
   t)
 
+;;; RT: compiling a call to an undefined foreign function should only
+;;; throw some sort of warning, not signal an error.  See also
+;;; DEFCFUN.UNDEFINED.
+
+(deftest funcall.undefined
+    (progn
+      (compile nil '(lambda ()
+                     (foreign-funcall "undefined_funcall_function" :void)))
+      t)
+  t)
+
 ) ;; #-cffi-sys::no-foreign-funcall

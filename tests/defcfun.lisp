@@ -497,6 +497,18 @@
       t)
   t)
 
+;;; Same as above for a variadic function, where DEFCFUN defines a macro
+;;; and it's the caller that gets compiled.
+
+(deftest defcfun.undefined-varargs
+    (progn
+      (eval '(defcfun ("undefined_varargs_function" undefined-varargs-function)
+              :void &rest))
+      (eval '(defun undefined-varargs-caller () (undefined-varargs-function)))
+      (compile 'undefined-varargs-caller)
+      t)
+  t)
+
 ;;; Test whether all doubles are passed correctly. On some platforms, eg.
 ;;; darwin/ppc, some are passed on registers others on the stack.
 (defcfun "sum_double26" :double
