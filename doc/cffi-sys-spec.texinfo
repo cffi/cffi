@@ -255,8 +255,8 @@ for reading (or writing when used with @code{setf}) of built-in type
 @node Foreign Function Calling
 @chapter Foreign Function Calling
 
-@defmac %foreign-funcall name @{arg-type arg@}* &optional result-type @result{} object
-@defmacx %foreign-funcall-pointer ptr @{arg-type arg@}* &optional result-type @result{} object
+@defmac %foreign-funcall name (@{arg-type arg@}* [result-type]) &key library convention @result{} object
+@defmacx %foreign-funcall-pointer ptr (@{arg-type arg@}* [result-type]) &key convention @result{} object
 Invoke a foreign function called @var{name} in the foreign source code.
 
 Each @var{arg-type} is a foreign type specifier, followed by
@@ -270,8 +270,8 @@ function, as returned by @code{foreign-symbol-pointer}, rather than a
 string @var{name}.
 @end defmac
 
-@defmac %foreign-funcall-varargs name (@{fixed-type arg@}*) @{vararg-type arg@}* &optional result-type @result{} object
-@defmacx %foreign-funcall-varargs-pointer ptr (@{fixed-type arg@}*) @{vararg-type arg@}* &optional result-type @result{} object
+@defmac %foreign-funcall-varargs name (@{fixed-type arg@}*) (@{vararg-type arg@}* [result-type]) &key library convention @result{} object
+@defmacx %foreign-funcall-pointer-varargs ptr (@{fixed-type arg@}*) (@{vararg-type arg@}* [result-type]) &key convention @result{} object
 Invoke a foreign variadic function called @var{name} in the foreign
 source code.
 
@@ -287,20 +287,20 @@ rather than a string @var{name}.
 
 Both functions have default implementation which call
 @code{%foreign-funcall} and @code{%foreign-funcall-pointer}
-approprietly.
+appropriately.
 @end defmac
 
 @heading Examples
 
 @lisp
 ;; Calling a standard C library function:
-(%foreign-funcall "sqrtf" :float 16.0 :float) @result{} 4.0
+(%foreign-funcall "sqrtf" (:float 16.0 :float)) @result{} 4.0
 @end lisp
 
 @lisp
 ;; Dynamic allocation of a buffer and passing to a function:
-(with-foreign-ptr (buf 255 buf-size)
-  (%foreign-funcall "gethostname" :pointer buf :size buf-size :int)
+(with-foreign-pointer (buf 255 buf-size)
+  (%foreign-funcall "gethostname" (:pointer buf :unsigned-long buf-size :int))
   ;; Convert buf to a Lisp string using MAKE-STRING and %MEM-REF or
   ;; a portable CFFI function such as CFFI:FOREIGN-STRING-TO-LISP.
   )
