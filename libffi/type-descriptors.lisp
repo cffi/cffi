@@ -82,13 +82,11 @@
   (:method ((object foreign-built-in-type))
     (let ((type-keyword (type-keyword object)))
       #.`(case type-keyword
-           ,@(loop
-               :for type :in (append *built-in-float-types*
-                                     *other-builtin-types*)
-               :collect `(,type (type-descriptor-ptr ,type)))
-           ,@(loop
-               :for type :in *built-in-integer-types*
-               :collect `(,type (type-descriptor-ptr/integer ,type)))
+           ,@(loop for type in (append *built-in-float-types*
+                                       *other-builtin-types*)
+                   collect `(,type (type-descriptor-ptr ,type)))
+           ,@(loop for type in *built-in-integer-types*
+                   collect `(,type (type-descriptor-ptr/integer ,type)))
            ;; there's a generic error report in an :around method
            )))
   (:method ((type foreign-pointer-type))

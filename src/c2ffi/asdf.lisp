@@ -234,20 +234,19 @@ updated (by e.g. deleting them from the filesystem) ."))
                             prelude))
              ;; The following slots and keyword args have the same name in the ASDF
              ;; component and in PROCESS-C2FFI-SPEC-FILE, and this loop copies them.
-             (loop
-               :for arg :in '(ffi-name-transformer
-                              ffi-name-export-predicate
-                              ffi-type-transformer
-                              callback-factory
-                              foreign-library-name
-                              foreign-library-spec
-                              emit-generated-name-mappings
-                              include-sources
-                              exclude-sources
-                              include-definitions
-                              exclude-definitions)
-               :append (list (make-keyword arg)
-                             (slot-value c arg)))))))
+             (loop for arg in '(ffi-name-transformer
+                                ffi-name-export-predicate
+                                ffi-type-transformer
+                                callback-factory
+                                foreign-library-name
+                                foreign-library-spec
+                                emit-generated-name-mappings
+                                include-sources
+                                exclude-sources
+                                include-definitions
+                                exclude-definitions)
+                   append (list (make-keyword arg)
+                                (slot-value c arg)))))))
 
 ;; Allow for naked :cffi/c2ffi-file in asdf definitions.
 (setf (find-class 'asdf::cffi/c2ffi-file) (find-class 'c2ffi-file))

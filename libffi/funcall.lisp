@@ -46,11 +46,10 @@
   (let* ((argument-count (length argument-types))
          (cif (foreign-alloc '(:struct ffi-cif)))
          (ffi-argtypes (foreign-alloc :pointer :count argument-count)))
-    (loop
-      :for type :in argument-types
-      :for index :from 0
-      :do (setf (mem-aref ffi-argtypes :pointer index)
-                (make-libffi-type-descriptor (parse-type type))))
+    (loop for type in argument-types
+          for index from 0
+          do (setf (mem-aref ffi-argtypes :pointer index)
+                   (make-libffi-type-descriptor (parse-type type))))
     (unless (eql :ok (libffi/prep-cif cif abi argument-count
                                       (make-libffi-type-descriptor (parse-type return-type))
                                       ffi-argtypes))
@@ -96,10 +95,9 @@
          ;; through a save/restore cycle if the save happens before any
          ;; FFI calls will have been made, i.e. nothing is malloc'd yet.
          `(progn
-            (loop
-              :for arg :in (list ,@symbols)
-              :for count :from 0
-              :do (setf (mem-aref argument-values :pointer count) arg))
+            (loop for arg in (list ,@symbols)
+                  for count from 0
+                  do (setf (mem-aref argument-values :pointer count) arg))
             (let* ((libffi-cif-cache (load-time-value (cons 'libffi-cif-cache nil)))
                    (libffi-cif (or (cdr libffi-cif-cache)
                                    ;; TODO use compare-and-swap to set it, and call

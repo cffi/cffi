@@ -101,9 +101,9 @@ output the #defines in the same order."
     (with-standard-io-syntax
       (let ((*package* (find-package package))
             (*read-eval* nil))
-        (loop :for form := (read in nil in)
-              :until (eq form in)
-              :collect form)))))
+        (loop for form = (read in nil in)
+              until (eq form in)
+              collect form)))))
 
 (defun generate-forms (spec-file &rest args)
   "Generate the bindings for SPEC-FILE into a scratch package and file,
@@ -179,13 +179,13 @@ generated and the text of the file."
        (unless (eql (ffi-call "c2ffi_sizeof_record")
                     (cffi:foreign-type-size record))
          '(:size))
-       (loop :for (slot function) :in '(("value" "c2ffi_offsetof_record_value")
-                                        ("count" "c2ffi_offsetof_record_count")
-                                        ("where" "c2ffi_offsetof_record_where")
-                                        ("samples" "c2ffi_offsetof_record_samples"))
-             :unless (eql (ffi-call function)
-                          (cffi:foreign-slot-offset record (ffi slot)))
-               :collect slot)))
+       (loop for (slot function) in '(("value" "c2ffi_offsetof_record_value")
+                                      ("count" "c2ffi_offsetof_record_count")
+                                      ("where" "c2ffi_offsetof_record_where")
+                                      ("samples" "c2ffi_offsetof_record_samples"))
+             unless (eql (ffi-call function)
+                         (cffi:foreign-slot-offset record (ffi slot)))
+               collect slot)))
   nil)
 
 (deftest struct.read
@@ -201,8 +201,8 @@ generated and the text of the file."
                     (slot "count")
                     (cffi:foreign-slot-value where point (ffi "x"))
                     (cffi:foreign-slot-value where point (ffi "y"))
-                    (loop :for i :below 3
-                          :collect (cffi:mem-aref samples :int i)))))))
+                    (loop for i below 3
+                          collect (cffi:mem-aref samples :int i)))))))
   #\R 0.25d0 300 -1 2 (10 20 30))
 
 (deftest struct.write

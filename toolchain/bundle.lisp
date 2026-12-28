@@ -322,8 +322,8 @@ or of opaque libraries shipped along the source code."))
     (while-collecting (collect)
       (map-direct-dependencies
        t o c #'(lambda (sub-o sub-c)
-                 (loop :for f :in (funcall key sub-o sub-c)
-                       :when (funcall test f) :do (collect f))))))
+                 (loop for f in (funcall key sub-o sub-c)
+                       when (funcall test f) do (collect f))))))
 
   (defun pathname-type-equal-function (type)
     #'(lambda (p) (equalp (pathname-type p) type)))

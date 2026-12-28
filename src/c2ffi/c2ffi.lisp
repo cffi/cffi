@@ -112,9 +112,8 @@
     nil ; workaround for an UIOP bug; delme eventually (attila, 2016-01-27).
     :close-stream
     (let* ((arch (when arch (list "--arch" arch)))
-           (sys-include-paths (loop
-                                :for dir :in sys-include-paths
-                                :append (list "--sys-include" dir))))
+           (sys-include-paths (loop for dir in sys-include-paths
+                                    append (list "--sys-include" dir))))
       ;; Invoke c2ffi to first emit C #define's into TMP-MACRO-FILE. We ask c2ffi
       ;; to first generate a file of C global variables that are assigned the
       ;; value of the corresponding #define's, so that in the second pass below

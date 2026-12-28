@@ -209,19 +209,18 @@
       `(progn
          ,@body)
       (once-only (json-entry)
-        `(let (,@(loop
-                   :for entry :in args
-                   :collect (let* ((args (ensure-list entry))
-                                   (name (pop args))
-                                   (key (or (pop args)
-                                            (make-keyword (symbol-name name)))))
-                              (destructuring-bind
-                                    ;; using &optional would trigger a warning (on SBCL)
-                                    (&key (otherwise nil otherwise?))
-                                  args
-                                `(,name
-                                  (json-value ,json-entry ,key ,@(when otherwise?
-                                                                       `(:otherwise ,otherwise))))))))
+        `(let (,@(loop for entry in args
+                       collect (let* ((args (ensure-list entry))
+                                      (name (pop args))
+                                      (key (or (pop args)
+                                               (make-keyword (symbol-name name)))))
+                                 (destructuring-bind
+                                       ;; using &optional would trigger a warning (on SBCL)
+                                       (&key (otherwise nil otherwise?))
+                                     args
+                                   `(,name
+                                     (json-value ,json-entry ,key ,@(when otherwise?
+                                                                          `(:otherwise ,otherwise))))))))
            ,@body))))
 
 (defun expected-json-keys (alist &rest keys)
@@ -332,26 +331,24 @@
   (and (>= (length name) 3)
        (let ((lower 0)
              (upper 0))
-         (loop
-           :for char :across name
-           :do (cond
-                 ((upper-case-p char)
-                  (incf upper))
-                 ((lower-case-p char)
-                  (incf lower))))
+         (loop for char across name
+               do (cond
+                    ((upper-case-p char)
+                     (incf upper))
+                    ((lower-case-p char)
+                     (incf lower))))
          (unless (or (zerop lower)
                      (zerop upper))
            (let ((ratio (/ upper lower)))
              (and (<= 0.05 ratio 0.5)))))))
 
 (defun camelcase-to-dash-separated (name)
-  (coerce (loop
-            :for char :across name
-            :for index :from 0
-            :when (and (upper-case-p char)
-                       (not (zerop index)))
-              :collect #\-
-            :collect (char-downcase char))
+  (coerce (loop for char across name
+                for index from 0
+                when (and (upper-case-p char)
+                          (not (zerop index)))
+                  collect #\-
+                collect (char-downcase char))
           'string))
 
 (defun maybe-camelcase-to-dash-separated (name)
@@ -658,14 +655,14 @@ target package."
   (let ((tables (mapcar #'cdr name-collection))
         all
         (grouped (make-hash-table)))
-    (loop :for table :in tables :do
-         (loop :for s :being :the :hash-values :of table :do
-            (push s all)))
+    (loop for table in tables
+          do (loop for s being the hash-values of table
+                   do (push s all)))
     (remove-duplicates all :test #'eq)
-    (loop :for name :in all
-       :for package-name := (package-name (symbol-package name))
-       :do (setf (gethash package-name grouped)
-                 (cons name (gethash package-name grouped))))
+    (loop for name in all
+          for package-name = (package-name (symbol-package name))
+          do (setf (gethash package-name grouped)
+                   (cons name (gethash package-name grouped))))
     grouped))
 
 ;;;;;;
@@ -759,10 +756,9 @@ target package."
                         (json-name-to-cffi-name argument-name :argument)
                         (symbolicate '#:arg (princ-to-string index)))
                     ,cffi-type)))))
-      (let ((cffi-args (loop
-                         :for arg :in parameters
-                         :for index :upfrom 1
-                         :collect (process-arg arg index))))
+      (let ((cffi-args (loop for arg in parameters
+                             for index upfrom 1
+                             collect (process-arg arg index))))
         (cond
           ((and uses-struct-by-value?
                 (not *assume-struct-by-value-support*))
@@ -796,14 +792,12 @@ target package."
            `(,(json-name-to-cffi-name name :member)
               ,value))
          (process-fields (visitor)
-           (loop
-             :for json-entry :in fields
-             :do (expected-json-keys json-entry :tag :name :value)
-             :collect
-             (with-json-values (json-entry tag name value)
-               (assert (equal tag "field"))
-               (check-type value integer)
-               (funcall visitor name value)))))
+           (loop for json-entry in fields
+                 do (expected-json-keys json-entry :tag :name :value)
+                 collect (with-json-values (json-entry tag name value)
+                           (assert (equal tag "field"))
+                           (check-type value integer)
+                           (funcall visitor name value)))))
       (process-fields #'for-bitmask-statistics)
       `(,(if (> (/ bitmasks
                    (+ non-bitmasks bitmasks))

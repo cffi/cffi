@@ -344,14 +344,13 @@
 (defun %foreign-bitfield-symbols (type value)
   (check-type value integer)
   (check-type type foreign-bitfield)
-  (loop
-    :with bit-index->keyword = (bit-index->keyword type)
-    :for bit-index :from 0 :below (array-dimension bit-index->keyword 0)
-    :for mask = 1 :then (ash mask 1)
-    :for key = (aref bit-index->keyword bit-index)
-    :when (and key
-               (= (logand value mask) mask))
-    :collect key))
+  (loop with bit-index->keyword = (bit-index->keyword type)
+        for bit-index from 0 below (array-dimension bit-index->keyword 0)
+        for mask = 1 then (ash mask 1)
+        for key = (aref bit-index->keyword bit-index)
+        when (and key
+                  (= (logand value mask) mask))
+        collect key))
 
 (defun foreign-bitfield-symbols (type value)
   "Convert an integer VALUE into a list of matching symbols according to

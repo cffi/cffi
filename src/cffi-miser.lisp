@@ -201,13 +201,13 @@ CFFI treats :CHAR as signed 8-bit on all platforms."
   (let ((return-type ':void)
         (types '())
         (forms '()))
-    (loop :while args
-          :do (let ((type (pop args)))
-                (cond ((null args)
-                       (setq return-type (%miser-type type)))
-                      (t
-                       (push (%miser-type type) types)
-                       (push (pop args) forms)))))
+    (loop while args
+          do (let ((type (pop args)))
+               (cond ((null args)
+                      (setq return-type (%miser-type type)))
+                     (t
+                      (push (%miser-type type) types)
+                      (push (pop args) forms)))))
     (values (nreverse types) (nreverse forms) return-type)))
 
 (defun %invoke (pointer return-type arg-types fixed-count arg-vector)
