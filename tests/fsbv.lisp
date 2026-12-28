@@ -50,7 +50,7 @@
   3)
 
 ;;; See lp#1528719
-(deftest (fsbv.wfo :expected-to-fail t)
+(deftest fsbv.wfo
     (with-foreign-object (arg '(:struct struct-pair))
       (convert-into-foreign-memory '(40 . 2) '(:struct struct-pair) arg)
       (sumpair arg))
@@ -62,11 +62,11 @@
   (2 . 4))
 
 ;;; return struct by value
-(deftest (fsbv.makepair.1 :expected-to-fail t)
+(deftest fsbv.makepair.1
     (makepair nil)
   (-127 . 43))
 
-(deftest (fsbv.makepair.2 :expected-to-fail t)
+(deftest fsbv.makepair.2
     (makepair t)
   (-127 . 42))
 
@@ -209,4 +209,167 @@
 
 (deftest (fsbv.return-value-typedef)
     (sumpair-with-typedef '(40 . 2))
+  42)
+
+;;; Scalars returned by functions that take structures have to be
+;;; translated too.
+(defcfun "pairgreaterp" :bool
+  (p (:struct struct-pair)))
+
+(deftest fsbv.return-bool
+    (values (pairgreaterp '(2 . 1)) (pairgreaterp '(1 . 2)))
+  t nil)
+
+;;; Unlike :BOOL, this is not a typedef.
+(defcfun ("sumpair" sumpair-boolean) :boolean
+  (p (:struct struct-pair)))
+
+(deftest fsbv.return-boolean
+    (values (sumpair-boolean '(1 . 2)) (sumpair-boolean '(1 . -1)))
+  t nil)
+
+(defcfun ("sumpair" sumpair-enum) numeros
+  (p (:struct struct-pair)))
+
+(deftest fsbv.return-enum
+    (sumpair-enum '(1 . 2))
+  :three)
+
+;;; The callee owns its argument, and must not get at the caller's.
+(defcstruct fsbv-large
+  (a :double) (b :double) (c :double) (n :int))
+
+(defcfun "largeclobber" :double
+  (s (:struct fsbv-large)))
+
+(deftest fsbv.callee-modifies-argument
+    (with-foreign-object (s '(:struct fsbv-large))
+      (convert-into-foreign-memory '(a 1d0 b 2d0 c 3d0 n 4)
+                                   '(:struct fsbv-large) s)
+      (values (largeclobber s)
+              (foreign-slot-value s '(:struct fsbv-large) 'a)))
+  0.0d0 1.0d0)
+
+(deftest fsbv.pointer
+    (foreign-funcall-pointer (foreign-symbol-pointer "sumpair") ()
+                             (:struct struct-pair) '(1 . 2) :int)
+  3)
+
+;;; Other translated types, along with structures.
+(defcfun ("sumpair" sumpair-bitfield) bf2
+  (p (:struct struct-pair)))
+
+(deftest fsbv.return-bitfield
+    (sumpair-bitfield '(1 . 2))
+  (one two))
+
+(defcfun "pairstring" :string
+  (p (:struct struct-pair)))
+
+(deftest fsbv.return-string
+    (pairstring '(1 . 2))
+  "1-2")
+
+;;; In terms of a type that is translated as well.
+(define-foreign-type fsbv-keyword ()
+  ()
+  (:actual-type :string)
+  (:simple-parser fsbv-keyword))
+
+(defmethod translate-from-foreign (value (type fsbv-keyword))
+  (values (intern (foreign-string-to-lisp value) :keyword)))
+
+(defcfun ("pairstring" pairkeyword) fsbv-keyword
+  (p (:struct struct-pair)))
+
+(deftest fsbv.return-user-type
+    (pairkeyword '(1 . 2))
+  :1-2)
+
+(define-foreign-type fsbv-doubled ()
+  ()
+  (:actual-type :int)
+  (:simple-parser fsbv-doubled))
+
+(defmethod translate-to-foreign (value (type fsbv-doubled))
+  (* 2 value))
+
+(defcfun "addpair" :int
+  (n fsbv-doubled)
+  (p (:struct struct-pair)))
+
+(deftest fsbv.user-type
+    (addpair 5 '(1 . 2))
+  13)
+
+(define-foreign-type fsbv-expanded ()
+  ()
+  (:actual-type :int)
+  (:simple-parser fsbv-expanded))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defmethod expand-to-foreign-dyn (value var body (type fsbv-expanded))
+    `(let ((,var (* 3 ,value)))
+       ,@body)))
+
+(defcfun ("addpair" addpair-expanded) :int
+  (n fsbv-expanded)
+  (p (:struct struct-pair)))
+
+(deftest fsbv.expand-to-foreign-dyn
+    (addpair-expanded 5 '(1 . 2))
+  18)
+
+;;; User-defined types based on structures.
+(define-foreign-type fsbv-complex ()
+  ()
+  (:actual-type :struct struct-pair)
+  (:simple-parser fsbv-complex))
+
+(defmethod translate-into-foreign-memory (value (type fsbv-complex) pointer)
+  (setf (mem-aref pointer :int 0) (realpart value)
+        (mem-aref pointer :int 1) (imagpart value)))
+
+(defmethod translate-from-foreign (pointer (type fsbv-complex))
+  (complex (mem-aref pointer :int 0) (mem-aref pointer :int 1)))
+
+(defcfun ("doublepair" doublecomplex) fsbv-complex
+  (p fsbv-complex))
+
+(deftest fsbv.user-type-on-structure
+    (doublecomplex #c(3 4))
+  #c(6 8))
+
+;;; Structures with their own compile-time translation.
+(defcstruct (fsbv-into :class fsbv-into)
+  (a :int) (b :int))
+
+(defcstruct (fsbv-to :class fsbv-to)
+  (a :int) (b :int))
+
+(defvar *fsbv-to* (foreign-alloc :int :count 2))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defmethod expand-into-foreign-memory (value (type fsbv-into) pointer)
+    `(setf (mem-aref ,pointer :int 0) (first ,value)
+           (mem-aref ,pointer :int 1) (second ,value)))
+
+  (defmethod expand-to-foreign (value (type fsbv-to))
+    `(progn
+       (setf (mem-aref *fsbv-to* :int 0) ,value
+             (mem-aref *fsbv-to* :int 1) ,value)
+       *fsbv-to*)))
+
+(defcfun ("sumpair" sumpair-into) :int
+  (p (:struct fsbv-into)))
+
+(defcfun ("sumpair" sumpair-to) :int
+  (p (:struct fsbv-to)))
+
+(deftest fsbv.expand-into-foreign-memory
+    (sumpair-into '(3 4))
+  7)
+
+(deftest fsbv.expand-to-foreign
+    (sumpair-to 21)
   42)

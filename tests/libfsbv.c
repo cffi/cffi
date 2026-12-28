@@ -184,3 +184,33 @@ struct bitfield_struct structbitfield (unsigned int x) {
   ret.b = x;
   return ret;
 }
+
+DLLEXPORT
+bool pairgreaterp (struct struct_pair sp)
+{
+  return sp.a > sp.b;
+}
+
+struct fsbv_large { double a, b, c; int n; };
+
+DLLEXPORT
+double largeclobber (struct fsbv_large s)
+{
+  volatile struct fsbv_large *p = &s;
+  p->a = p->b = p->c = 0;
+  return p->a;
+}
+
+DLLEXPORT
+const char *pairstring (struct struct_pair sp)
+{
+  static char buf[64];
+  sprintf(buf, "%d-%d", sp.a, sp.b);
+  return buf;
+}
+
+DLLEXPORT
+int addpair (int n, struct struct_pair sp)
+{
+  return n + sp.a + sp.b;
+}

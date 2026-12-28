@@ -2247,7 +2247,10 @@ compilation.
 
 @code{expand-to-foreign-dyn} has precedence over
 @code{expand-to-foreign} and is only used in @code{defcfun} and
-@code{foreign-funcall}, only making sense in those contexts.
+@code{foreign-funcall}, only making sense in those contexts.  It is not
+used for structures passed by value: define a method on
+@code{expand-into-foreign-memory} instead (@pxref{Foreign Structure
+Types}).
 
 @strong{Important note:} this set of generic functions is called at
 macroexpansion time.  Methods are defined when loaded or evaluated,
@@ -2313,6 +2316,21 @@ the @code{cffi-fsbv} (Foreign Structures By Value) system and specify
 the structure as @code{(:struct @var{structure-name})}.  To pass or
 return the pointer, you can use either @code{:pointer} or
 @code{(:pointer (:struct @var{structure-name}))}.
+
+An argument passed by value can be given either as a Lisp value, which
+is translated as described above, or as a pointer to a structure that is
+already in foreign memory.  Either way, the function gets its own copy:
+
+@lisp
+(defcfun "print_person" :void
+  (person (:struct person)))
+
+(print-person '(number 42 reason "because"))
+
+(with-foreign-object (ptr '(:struct person))
+  (setf (mem-ref ptr '(:struct person)) '(number 42 reason "because"))
+  (print-person ptr))
+@end lisp
 
 @subheading Optimizing translate-into-foreign-memory
 
@@ -2403,6 +2421,14 @@ Now we can expand again so see the changes:
 @end lisp
 
 And there we are, no generic function overhead.
+
+@code{expand-into-foreign-memory} is also used for arguments that are
+structures passed by value, unless they are given as pointers.
+Alternatively, if you already have the structure in foreign memory, you
+can define a method on @code{expand-to-foreign} that returns a form
+yielding a pointer to it.  That method then takes precedence, and handles
+arguments given as pointers as well.  The structure is copied from that
+pointer.
 
 @subheading Compatibility note
 

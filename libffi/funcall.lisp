@@ -62,64 +62,54 @@
   (foreign-free (foreign-slot-value ptr '(:struct ffi-cif) 'argument-types))
   (foreign-free ptr))
 
-(defun translate-objects-ret (symbols function-arguments types return-type call-form)
-  (translate-objects
-   symbols
-   function-arguments
-   types
-   return-type
-   (if (or (eql return-type :void)
-           (typep (parse-type return-type) 'translatable-foreign-type))
-       call-form
-       ;; built-in types won't be translated by
-       ;; expand-from-foreign, we have to do it here
-       `(mem-ref
-         ,call-form
-         ',(canonicalize-foreign-type return-type)))
-   t))
-
 (defun foreign-funcall-form/fsbv-with-libffi (function function-arguments symbols types
                                               return-type argument-types
                                               &optional pointerp (library :default)
                                                 (abi :default-abi))
   "A body of foreign-funcall calling the libffi function #'call (ffi_call)."
-  (let ((argument-count (length argument-types)))
-    `(with-foreign-objects ((argument-values :pointer ,argument-count)
-                            ,@(unless (eql return-type :void)
-                                `((result ',return-type))))
-       ,(translate-objects-ret
-         symbols function-arguments types return-type
+  (let* ((argument-count (length argument-types))
+         (canonical-return-type (canonicalize-foreign-type return-type))
+         (voidp (eql canonical-return-type :void))
          ;; NOTE: We must delay the cif creation until the first call
          ;; because it's FOREIGN-ALLOC'd, i.e. it gets corrupted by an
          ;; image save/restore cycle. This way a lib will remain usable
          ;; through a save/restore cycle if the save happens before any
          ;; FFI calls will have been made, i.e. nothing is malloc'd yet.
-         `(progn
-            (loop for arg in (list ,@symbols)
-                  for count from 0
-                  do (setf (mem-aref argument-values :pointer count) arg))
-            (let* ((libffi-cif-cache (load-time-value (cons 'libffi-cif-cache nil)))
-                   (libffi-cif (or (cdr libffi-cif-cache)
-                                   ;; TODO use compare-and-swap to set it, and call
-                                   ;; FREE-LIBFFI-CIF if it was set by another
-                                   ;; thread before us.
-                                   (setf (cdr libffi-cif-cache)
-                                         ;; FIXME we should install a finalizer on the cons cell
-                                         ;; that calls FREE-LIBFFI-CIF on the cif (when the function
-                                         ;; gets redefined, and the cif becomes unreachable). but a
-                                         ;; finite world is full of compromises... - attila
-                                         (make-libffi-cif ,function ',return-type
-                                                          ',argument-types ',abi)))))
-              (libffi/call libffi-cif
-                           ,(if pointerp
-                                function
-                                `(foreign-symbol-pointer
-                                  ,function :library ',library))
-                           ,(if (eql return-type :void) '(null-pointer) 'result)
-                           argument-values)
-              ,(if (eql return-type :void)
-                   '(values)
-                   'result)))))))
+         (call
+           `(progn
+              (loop for arg in (list ,@symbols)
+                    for count from 0
+                    do (setf (mem-aref argument-values :pointer count) arg))
+              (let* ((libffi-cif-cache (load-time-value (cons 'libffi-cif-cache nil)))
+                     (libffi-cif (or (cdr libffi-cif-cache)
+                                     ;; TODO use compare-and-swap to set it, and call
+                                     ;; FREE-LIBFFI-CIF if it was set by another
+                                     ;; thread before us.
+                                     (setf (cdr libffi-cif-cache)
+                                           ;; FIXME we should install a finalizer on the cons cell
+                                           ;; that calls FREE-LIBFFI-CIF on the cif (when the function
+                                           ;; gets redefined, and the cif becomes unreachable). but a
+                                           ;; finite world is full of compromises... - attila
+                                           (make-libffi-cif ,function ',return-type
+                                                            ',argument-types ',abi)))))
+                (libffi/call libffi-cif
+                             ,(if pointerp
+                                  function
+                                  `(foreign-symbol-pointer
+                                    ,function :library ',library))
+                             ,(if voidp '(null-pointer) 'result)
+                             argument-values)
+                ,(cond (voidp '(values))
+                       ;; Structures are translated from a pointer to them.
+                       ((structure-by-value-p return-type) 'result)
+                       (t `(mem-ref result ',canonical-return-type)))))))
+    `(with-foreign-objects ((argument-values :pointer ,argument-count)
+                            ;; libffi widens small integers to a whole register.
+                            ,@(unless voidp
+                                `((result :char ,(structure-buffer-size return-type)))))
+       ,(bind-arguments symbols function-arguments types
+                        (expand-from-foreign call (parse-type return-type))
+                        :indirect t))))
 
 (setf *foreign-structures-by-value* 'foreign-funcall-form/fsbv-with-libffi)
 

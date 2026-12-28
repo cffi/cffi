@@ -590,43 +590,6 @@ Signals an error if the type cannot be resolved."
 (defmethod expand-to-foreign-dyn (value var body (type enhanced-foreign-type))
   (foreign-expand-runtime-translator-or-binding value var body type))
 
-;;; EXPAND-TO-FOREIGN-DYN-INDIRECT
-;;; Like expand-to-foreign-dyn, but always give form that returns a
-;;; pointer to the object, even if it's directly representable in
-;;; CL, e.g. numbers.
-
-(defgeneric expand-to-foreign-dyn-indirect (value var body type)
-  (:method (value var body type)
-    (declare (ignore type))
-    `(let ((,var ,value)) ,@body)))
-
-(defmethod expand-to-foreign-dyn-indirect :around
-    (value var body (type translatable-foreign-type))
-  (let ((*runtime-translator-form*
-          `(with-foreign-object (,var ',(unparse-type type))
-             (translate-into-foreign-memory ,value ,type ,var)
-             ,@body)))
-    (call-next-method)))
-
-(defmethod expand-to-foreign-dyn-indirect
-    (value var body (type foreign-pointer-type))
-  `(with-foreign-object (,var :pointer)
-     (translate-into-foreign-memory ,value ,type ,var)
-     ,@body))
-
-(defmethod expand-to-foreign-dyn-indirect
-    (value var body (type foreign-built-in-type))
-  `(with-foreign-object (,var ,type)
-     (translate-into-foreign-memory ,value ,type ,var)
-     ,@body))
-
-(defmethod expand-to-foreign-dyn-indirect
-    (value var body (type translatable-foreign-type))
-  (foreign-expand-runtime-translator-or-binding value var body type))
-
-(defmethod expand-to-foreign-dyn-indirect (value var body (type foreign-type-alias))
-  (expand-to-foreign-dyn-indirect value var body (actual-type type)))
-
 ;;; User interface for converting values from/to foreign using the
 ;;; type translators.  The compiler macros use the expanders when
 ;;; possible.

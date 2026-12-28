@@ -40,17 +40,14 @@
 ;;; TRANSLATE-OBJECTS as the CALL-FORM argument) instead of
 ;;; CFFI-SYS:%FOREIGN-FUNCALL to call the foreign-function.
 
-(defun translate-objects (syms args types rettype call-form &optional indirect)
-  "Helper function for FOREIGN-FUNCALL and DEFCFUN.  If 'indirect is T, all arguments are represented by foreign pointers, even those that can be represented by CL objects."
+(defun translate-objects (syms args types rettype call-form)
+  "Helper function for FOREIGN-FUNCALL and DEFCFUN."
   (if (null args)
       (expand-from-foreign call-form (parse-type rettype))
-      (funcall
-       (if indirect
-           #'expand-to-foreign-dyn-indirect
-           #'expand-to-foreign-dyn)
+      (expand-to-foreign-dyn
        (car args) (car syms)
        (list (translate-objects (cdr syms) (cdr args)
-                                (cdr types) rettype call-form indirect))
+                                (cdr types) rettype call-form))
        (parse-type (car types)))))
 
 (defun parse-args-and-types (args)
@@ -88,17 +85,77 @@
            (unless pointer
              (list :library library)))))
 
-(defun structure-by-value-p (ctype)
+(defun structure-by-value-p (type)
   "A structure or union is to be called or returned by value."
-  (let ((actual-type (ensure-parsed-base-type ctype)))
-    (or (and (typep actual-type 'foreign-struct-type)
-             (not (bare-struct-type-p actual-type)))
+  (let ((actual-type (ensure-parsed-base-type type)))
+    ;; CANONICALIZE also sees through user-defined types based on
+    ;; structures, and turns bare structure types into :POINTER.
+    (or (typep (canonicalize actual-type) '(cons (member :struct :union)))
         #+cffi::no-long-long (typep actual-type 'emulated-llong-type))))
 
 (defun fn-call-by-value-p (argument-types return-type)
   "One or more structures in the arguments or return from the function are called by value."
   (or (some 'structure-by-value-p argument-types)
       (structure-by-value-p return-type)))
+
+(defun structure-buffer-size (type)
+  "Bytes to allocate for a TYPE that is passed or returned by value.
+Foreign calls may access it 8 bytes at a time."
+  (* 8 (ceiling (foreign-type-size type) 8)))
+
+(declaim (inline copy-foreign-memory))
+(defun copy-foreign-memory (from to size)
+  (dotimes (i size)
+    (%mem-set (%mem-ref from :unsigned-char i) to :unsigned-char i)))
+
+(defun bind-structure-argument (arg var type body)
+  "Bind VAR to a pointer to a copy of the structure ARG around BODY."
+  (let* ((type (ensure-parsed-base-type type))
+         (size (foreign-type-size type)))
+    (with-unique-names (value)
+      (multiple-value-bind (expansion defaultp)
+          (expand-to-foreign value type)
+        ;; Copy it even when given a pointer: the callee owns its arguments,
+        ;; and may end up modifying the very memory used for the call.
+        `(let ((,value ,arg))
+           (with-foreign-pointer (,var ,(structure-buffer-size type))
+             ,(if defaultp
+                  `(if (pointerp ,value)
+                       (copy-foreign-memory ,value ,var ,size)
+                       ,(expand-into-foreign-memory value type var))
+                  ;; For structures, EXPAND-TO-FOREIGN yields a pointer.
+                  `(copy-foreign-memory ,expansion ,var ,size))
+             ,body))))))
+
+(defun bind-indirect-argument (arg var type body)
+  "Bind VAR to a pointer to memory holding the converted ARG around BODY."
+  (let ((ctype (canonicalize-foreign-type type)))
+    (with-unique-names (value)
+      (expand-to-foreign-dyn
+       arg value
+       `((with-foreign-object (,var ,ctype)
+           (setf (mem-ref ,var ,ctype) ,value)
+           ,body))
+       (parse-type type)))))
+
+(defun bind-arguments (syms args types body &key indirect)
+  "Bind SYMS to the converted ARGS around BODY, for calls that involve
+structures by value.  Structures are represented by pointers and, if
+INDIRECT is true, so is everything else."
+  (if (null args)
+      body
+      (let ((sym (first syms))
+            (arg (first args))
+            (type (first types))
+            (body (bind-arguments (rest syms) (rest args) (rest types) body
+                                  :indirect indirect)))
+        (cond ((structure-by-value-p type)
+               (bind-structure-argument arg sym type body))
+              (indirect
+               (bind-indirect-argument arg sym type body))
+              (t
+               (expand-to-foreign-dyn arg sym (list body)
+                                      (parse-type type)))))))
 
 (defvar *foreign-structures-by-value*
   (lambda (&rest args)
