@@ -300,6 +300,15 @@
       (foreign-funcall ("abs" :library libcanary) :int -42 :int))
   42)
 
+;;; A named call must not silently fall back to the process namespace.
+#+egcl
+(progn
+  (define-foreign-library unopened-library (t "cffi-no-such-library"))
+  (deftest foreign-globals.unopened-library
+      (handler-case (foreign-funcall ("abs" :library unopened-library) :int -42 :int)
+        (error () :unloaded))
+    :unloaded))
+
 ;;;# Read-only
 
 (defcvar ("var_char" *var-char-ro* :read-only t) :char

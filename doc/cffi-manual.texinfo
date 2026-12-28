@@ -379,8 +379,8 @@ dependencies.
 
 @cffi{} supports various free and commercial Lisp implementations:
 @acronym{ABCL}, Allegro CL, Clasp, @sc{clisp}, Clozure CL,
-@acronym{CMUCL}, Corman CL, @acronym{ECL}, @acronym{GCL}, LispWorks,
-@acronym{MCL}, Miser, @acronym{SBCL} and the Scieneer CL.
+@acronym{CMUCL}, Corman CL, @acronym{ECL}, @acronym{EGCL}, @acronym{GCL},
+LispWorks, @acronym{MCL}, Miser, @acronym{SBCL} and the Scieneer CL.
 
 In general, you should work with the latest versions of each
 implementation since those will usually be tested against recent

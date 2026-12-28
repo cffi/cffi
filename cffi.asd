@@ -28,7 +28,7 @@
 
 (in-package :asdf)
 
-#-(or openmcl mcl sbcl cmucl scl clisp lispworks ecl allegro cormanlisp abcl mkcl clasp cl-amiga miser)
+#-(or openmcl mcl sbcl cmucl scl clisp lispworks ecl allegro cormanlisp abcl mkcl clasp cl-amiga miser egcl)
 (error "Sorry, this Lisp is not yet supported.  Patches welcome!")
 
 (defsystem "cffi"
@@ -64,6 +64,7 @@
      (:file "cffi-clasp" :if-feature :clasp)
      (:file "cffi-clamiga" :if-feature :cl-amiga)
      (:file "cffi-miser" :if-feature :miser)
+     (:file "cffi-egcl" :if-feature :egcl)
      (:file "utils")
      (:file "darwin-frameworks" :if-feature :darwin)
      (:file "libraries")
