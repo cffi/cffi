@@ -181,6 +181,13 @@
       size)
   2)
 
+;;; BODY may begin with declarations about the bound variables.
+(deftest with-foreign-pointer.declarations
+    (with-foreign-pointer (p 4 size)
+      (declare (type fixnum size) (ignorable p))
+      size)
+  4)
+
 (deftest mem-ref.left-to-right
     (let ((i 0))
       (with-foreign-object (p :char 3)

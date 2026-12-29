@@ -140,14 +140,17 @@
   "Bind VAR to SIZE bytes of foreign memory during BODY.  The pointer
 in VAR is invalid beyond the dynamic extent of BODY.  If SIZE-VAR is
 supplied, it will be bound to SIZE during BODY."
-  (unless size-var
-    (setf size-var (gensym "SIZE")))
-  `(let* ((,size-var ,size)
-          (,var (%foreign-alloc ,size-var)))
-     (declare (ignorable ,size-var))
-     (unwind-protect
-          (progn ,@body)
-       (foreign-free ,var))))
+  (let ((size-tmp (gensym "SIZE"))
+        (ptr (gensym "PTR")))
+    ;; Bind the caller's variables in an inner LET so that BODY may begin
+    ;; with declarations about them.
+    `(let* ((,size-tmp ,size)
+            (,ptr (%foreign-alloc ,size-tmp)))
+       (unwind-protect
+            (let ((,var ,ptr)
+                  ,@(when size-var `((,size-var ,size-tmp))))
+              ,@body)
+         (foreign-free ,ptr)))))
 
 ;;;# Shareable Vectors
 ;;;
@@ -217,39 +220,77 @@ WITH-POINTER-TO-VECTOR-DATA."
 ;;; the handle of the library to search.  Resolved addresses are cached
 ;;; because a call site resolves its symbol on every call; closing a
 ;;; library retires the cache, since its symbols are gone with it.
+;;;
+;;; A saved image keeps library records and pointers, but their objects
+;;; belong to the process that saved it: using one signals an FFI-ERROR.
+;;; Each handle therefore carries a byte of foreign memory, which is only
+;;; accessible in the process that allocated it, and a cached address
+;;; that is no longer usable is a miss.  Neither check depends on when
+;;; RESET-FOREIGN-STATE runs among the image's init hooks.
+
+(defstruct (library-handle (:constructor make-library-handle (library)))
+  "An EGCL library object and a mark of the process that opened it."
+  library
+  (mark (egcl-ffi:foreign-alloc 1)))
+
+(defun usable-pointer-p (pointer)
+  "True when POINTER is non-null and belongs to this process."
+  (handler-case (not (egcl-ffi:null-pointer-p pointer))
+    (egcl-ffi:ffi-error () nil)))
+
+(defun live-handle-p (handle)
+  "True when HANDLE was opened by this process and not closed."
+  (handler-case (progn (egcl-ffi:mem-ref (library-handle-mark handle) :uint8 0) t)
+    (egcl-ffi:ffi-error () nil)))
 
 (defvar *symbol-lock* (egcl-thread:make-mutex :name "CFFI symbol cache"))
 (defvar *symbol-pointer-cache* (make-hash-table :test 'equal :synchronized t)
-  "Foreign symbol name -> pointer, for symbols found in the default scope.")
+  "NAME, or (NAME . HANDLE) for a library's symbol -> pointer.")
 
 (defun %foreign-symbol-pointer (name library)
-  "Returns a pointer to a foreign symbol NAME, or NIL if it is not found."
-  (let ((scope (unless (eq library :default) library)))
+  "Returns a pointer to a foreign symbol NAME, or NIL if it is not found.
+LIBRARY is :DEFAULT, NIL for a library found by its canary, or a handle."
+  (let ((scope (cond ((member library '(:default nil)) nil)
+                     ((live-handle-p library) (library-handle-library library))
+                     (t (return-from %foreign-symbol-pointer nil)))))
     (handler-case (egcl-ffi:foreign-symbol-pointer name scope)
       (egcl-ffi:ffi-error () nil))))
 
+(defun library-scope (library)
+  "The scope holding the symbols of the named LIBRARY: its handle, or
+:DEFAULT when it has no live one.  As with other backends, a library that
+was never loaded, or was found by its canary, uses the process namespace."
+  ;; A re-evaluated DEFINE-FOREIGN-LIBRARY keeps the handle but not the
+  ;; load state, so the handle alone decides.
+  (let ((handle (cffi::foreign-library-handle (cffi::get-foreign-library library))))
+    (if (and handle (live-handle-p handle)) handle :default)))
+
 (defun foreign-function-pointer (name library)
   "Resolve a named call in its requested library or the default scope."
-  (flet ((resolve ()
-           (or (cffi:foreign-symbol-pointer name :library library)
-               (error "Undefined foreign function ~S in ~S" name library))))
-    (if (eq library :default)
-        (or (gethash name *symbol-pointer-cache*)
-            (egcl-thread:with-mutex (*symbol-lock*)
-              (setf (gethash name *symbol-pointer-cache*) (resolve))))
-        ;; Only a loaded canary library may legitimately lack a handle.
-        (if (cffi:foreign-library-loaded-p library)
-            (resolve)
-            (error "Foreign library ~S is not loaded" library)))))
+  (let* ((scope (if (eq library :default) :default (library-scope library)))
+         (key (if (eq scope :default) name (cons name scope))))
+    (flet ((cached ()
+             (let ((pointer (gethash key *symbol-pointer-cache*)))
+               (and pointer (usable-pointer-p pointer) pointer))))
+      (or (cached)
+          (egcl-thread:with-mutex (*symbol-lock*)
+            (or (cached)
+                (setf (gethash key *symbol-pointer-cache*)
+                      (or (%foreign-symbol-pointer name scope)
+                          (error "Undefined foreign function ~S in ~S"
+                                 name library)))))))))
 
 (defun reset-foreign-state ()
-  ;; Saved handles are process-local. Forget them so LOAD-FOREIGN-LIBRARY
-  ;; can open a fresh handle without trying to close the old one.
-  (clrhash *symbol-pointer-cache*)
-  (dolist (library (cffi:list-foreign-libraries))
-    (when (cffi::foreign-library-handle library)
-      (setf (cffi::foreign-library-handle library) nil
-            (cffi::foreign-library-load-state library) nil))))
+  "Forget the handles and addresses of the process that saved the image.
+An earlier init hook may already have reloaded a library; the live handle
+it opened is kept."
+  (egcl-thread:with-mutex (*symbol-lock*)
+    (clrhash *symbol-pointer-cache*))
+  (dolist (library (cffi:list-foreign-libraries :loaded-only nil))
+    (let ((handle (cffi::foreign-library-handle library)))
+      (when (and handle (not (live-handle-p handle)))
+        (setf (cffi::foreign-library-handle library) nil
+              (cffi::foreign-library-load-state library) nil)))))
 
 (pushnew 'reset-foreign-state egcl-ext:*init-hooks*)
 
@@ -274,8 +315,9 @@ the EGCL return type of the call described by ARGS."
       (values (nreverse types) (nreverse values) return-type)))
 
   (defun check-calling-convention (convention)
-    "EGCL's targets have a single C calling convention."
-    (unless (member convention '(nil :cdecl :default))
+    "EGCL's targets have a single C calling convention, so :STDCALL means
+the same as :CDECL, as it does for other Lisps outside 32-bit Windows."
+    (unless (member convention '(nil :cdecl :default :stdcall))
       (error "EGCL does not support the ~S calling convention." convention))))
 
 ;;; A call form: the function pointer comes either from a symbol name or
@@ -367,13 +409,16 @@ the EGCL return type of the call described by ARGS."
   "Load a foreign library from PATH and return its handle."
   (declare (ignore name))
   (egcl-thread:with-mutex (*symbol-lock*)
-    (prog1 (egcl-ffi:load-foreign-library path)
+    (prog1 (make-library-handle (egcl-ffi:load-foreign-library path))
       (clrhash *symbol-pointer-cache*))))
 
 (defun %close-foreign-library (handle)
-  "Close a foreign library, invalidating pointers to its symbols."
+  "Close a foreign library, invalidating pointers to its symbols.  A
+handle from before the image was saved is already closed."
   (egcl-thread:with-mutex (*symbol-lock*)
-    (prog1 (egcl-ffi:close-foreign-library handle)
+    (prog1 (when (live-handle-p handle)
+             (prog1 (egcl-ffi:close-foreign-library (library-handle-library handle))
+               (egcl-ffi:foreign-free (library-handle-mark handle))))
       (clrhash *symbol-pointer-cache*))))
 
 (defun native-namestring (pathname)

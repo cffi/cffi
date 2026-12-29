@@ -228,6 +228,37 @@
             (foreign-funcall ("ns_function" :library libtest2) :boolean))
   t nil)
 
+;;; Re-evaluating DEFINE-FOREIGN-LIBRARY keeps the open handle but resets
+;;; the load state.  Calls through the library should keep working.
+#-cffi-sys::flat-namespace
+(progn
+  (defun define-libtest-redefined ()
+    (define-foreign-library libtest-redefined
+      (:darwin (:or "libtest.dylib" "libtest32.dylib"))
+      (:unix (:or "libtest.so" "libtest32.so"))
+      (:windows "libtest.dll")
+      (t (:default "libtest"))))
+
+  (define-libtest-redefined)
+
+  (deftest funcall.namespace.redefined-library
+      (progn
+        (let ((*foreign-library-directories* (list (load-directory))))
+          (load-foreign-library 'libtest-redefined))
+        (unwind-protect
+             (progn
+               (define-libtest-redefined)
+               (foreign-funcall ("ns_function" :library libtest-redefined)
+                                :boolean))
+          (close-foreign-library 'libtest-redefined)))
+    t))
+
+;;; :STDCALL means :CDECL where there is only one C calling convention.
+#+(and (or sbcl egcl) x86-64 (not windows))
+(deftest funcall.stdcall.ignored
+    (foreign-funcall ("abs" :convention :stdcall) :int -42 :int)
+  42)
+
 ;;;# stdcall
 
 #+(and x86 windows (not cffi-sys::no-stdcall))
