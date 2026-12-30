@@ -72,6 +72,28 @@
       (values (foreign-string-to-lisp ptr :count 3) size))
   "123" 3)
 
+#-babel::8-bit-chars
+(deftest string.encoding.slice
+    (let ((order nil))
+      (with-foreign-string ((ptr size) (progn (push 1 order) "abcd")
+                            :end (progn (push 2 order) 3)
+                            :encoding :utf-16le
+                            :start (progn (push 3 order) 1)
+                            :null-terminated-p nil)
+        (multiple-value-bind (s bytes)
+            (foreign-string-to-lisp ptr :encoding :utf-16le :offset 2 :count 2)
+          (values (reverse order) size s bytes))))
+  (1 2 3) 4 "c" 2)
+
+(deftest string.encoding.borrowed
+    (with-foreign-string (p "abc" :encoding :ascii)
+      (multiple-value-bind (q free-p)
+          (convert-to-foreign p '(:string :encoding :ascii))
+        (destructuring-bind (s r)
+            (convert-from-foreign q '(:string+ptr :encoding :ascii))
+          (values (pointer-eq p q) free-p s (pointer-eq p r)))))
+  t nil "abc" t)
+
 ;;; Ensure that conversion of *ASCII-TEST-STRING* to a foreign buffer
 ;;; and back preserves ASCII encoding.
 (deftest string.encoding.ascii

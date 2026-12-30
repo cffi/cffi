@@ -140,6 +140,20 @@
   (stringlenpair "abc" '(1 . 2))
   (3 . 6))
 
+#+miser
+(deftest fsbv.string-and-pair
+    (let ((fn (foreign-symbol-pointer "stringlenpair" :library 'libfsbv)))
+      (flet ((scale (s pair)
+               (foreign-funcall-pointer fn ()
+                 (:string :encoding :ascii) s
+                 (:struct struct-pair) pair
+                 (:struct struct-pair))))
+        (with-foreign-object (p '(:struct struct-pair))
+          (convert-into-foreign-memory '(4 . 5) '(:struct struct-pair) p)
+          (with-foreign-string (s "ab" :encoding :ascii)
+            (values (scale s '(1 . 2)) (scale "xyz" p) (scale s p))))))
+  (2 . 4) (12 . 15) (8 . 10))
+
 ;;; Combine structures by value with an enum argument
 (defcfun "enumpair" (:int)
   (e numeros)
